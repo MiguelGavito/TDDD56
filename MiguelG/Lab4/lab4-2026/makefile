@@ -1,3 +1,6 @@
+NVCC = nvcc
+CXX = g++
+
 all :  cpu gpu
 
 cpu: interactiveMandelbrot-cpu.cpp simplefont.c milli.c
@@ -9,3 +12,8 @@ gpu: interactiveMandelbrot-gpu.cu simplefont.c  milli.c
 clean :
 	rm interactiveMandelbrot-cpu interactiveMandelbrot-gpu
 
+matrix_cpu: matrix_cpu.c
+	g++ -Wall -o matrix_cpu matrix_cpu.c
+
+matrix_gpu: matrix_gpu.cu
+	$(NVCC) matrix_gpu.cu -L /usr/local/cuda/lib -lcudart -o matrix_gpu
