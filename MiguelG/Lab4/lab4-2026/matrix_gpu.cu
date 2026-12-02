@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 const int N = 1024; 
-const int blocksize = 16;
+const int blocksize = 32;
 
 __global__
 void add_matrix(float *a, float *b, float *c, int N)
@@ -112,5 +112,17 @@ int main()
 	cudaEventDestroy(myEvent);
 	cudaEventDestroy(laterEvent);
     
+	cudaError_t error = cudaGetLastError();
+	if (error != cudaSuccess)
+	{
+		printf("CUDA error: %s\n", cudaGetErrorString(error));
+		return EXIT_FAILURE;
+	}
+	error = cudaDeviceSynchronize();
+	if (error != cudaSuccess)
+	{
+		printf("CUDA error: %s\n", cudaGetErrorString(error));
+		return EXIT_FAILURE;
+	}
     return EXIT_SUCCESS;
 }

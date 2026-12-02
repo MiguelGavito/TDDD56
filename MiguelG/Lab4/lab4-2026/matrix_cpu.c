@@ -1,6 +1,6 @@
 // Matrix addition, CPU version
 // gcc matrix_cpu.c -o matrix_cpu -std=c99
-
+#include <time.h>
 #include <stdio.h>
 
 void add_matrix(float *a, float *b, float *c, int N)
@@ -17,11 +17,15 @@ void add_matrix(float *a, float *b, float *c, int N)
 
 int main()
 {
-	const int N = 16;
+	const int N = 1024;
 
-	float a[N*N];
-	float b[N*N];
-	float c[N*N];
+	float *a = new float[N*N];
+	float *b = new float[N*N];
+	float *c = new float[N*N];
+
+	clock_t start, end;
+	double cpu_time_used;
+
 
 	for (int i = 0; i < N; i++)
 		for (int j = 0; j < N; j++)
@@ -30,8 +34,13 @@ int main()
 			b[i+j*N] = (float)j / N;
 		}
 	
+	start = clock();
+
 	add_matrix(a, b, c, N);
 	
+	end = clock();
+	cpu_time_used = ((double) (end - start)) / CLOCKS_PER_SEC;
+
 	for (int i = 0; i < N; i++)
 	{
 		for (int j = 0; j < N; j++)
@@ -40,4 +49,9 @@ int main()
 		}
 		printf("\n");
 	}
+	printf("CPU time used: %f seconds\n", cpu_time_used);
+	delete[] a;
+	delete[] b;
+	delete[] c;
+	return 0;
 }
