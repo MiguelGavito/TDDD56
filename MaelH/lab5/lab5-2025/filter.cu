@@ -31,6 +31,9 @@
 #define maxKernelSizeX 10
 #define maxKernelSizeY 10
 
+// GPU settings
+#define blocksize 16
+
 
 __global__ void filter(unsigned char *image, unsigned char *out, const unsigned int imagesizex, const unsigned int imagesizey, const int kernelsizex, const int kernelsizey)
 { 
@@ -84,8 +87,10 @@ void computeImages(int kernelsizex, int kernelsizey)
 	cudaMalloc( (void**)&dev_input, imagesizex*imagesizey*3);
 	cudaMemcpy( dev_input, image, imagesizey*imagesizex*3, cudaMemcpyHostToDevice );
 	cudaMalloc( (void**)&dev_bitmap, imagesizex*imagesizey*3);
-	dim3 grid(imagesizex,imagesizey);
-	filter<<<grid,1>>>(dev_input, dev_bitmap, imagesizex, imagesizey, kernelsizex, kernelsizey); // Awful load balance
+	dim3 dimBlock(blocksize, blocksize);
+	dim3 grid((imagesizex + blocksize - 1) / blocksize,(imagesizey + blocksize - 1) / blocksize);
+
+	filter<<<grid,dimBlock>>>(dev_input, dev_bitmap, imagesizex, imagesizey, kernelsizex, kernelsizey); // Awful load balance
 	cudaDeviceSynchronize();
 //	Check for errors!
     cudaError_t err = cudaGetLastError();
