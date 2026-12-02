@@ -3,7 +3,7 @@
 
 #include <stdio.h>
 
-const int N = 1024; 
+const int N = 8192; 
 const int blocksize = 32;
 
 __global__
@@ -11,10 +11,9 @@ void add_matrix(float *a, float *b, float *c, int N)
 {
 	int xindex = blockIdx.x * blockDim.x + threadIdx.x;
 	int yindex = blockIdx.y * blockDim.y + threadIdx.y;
-
 	if (xindex < N && yindex < N)
 	{
-		int index = xindex + yindex * N;
+		int index = xindex * N + yindex;
 		c[index] = a[index] + b[index];
 	}
 }
@@ -85,6 +84,10 @@ int main()
 	
     add_matrix<<<dimGrid, dimBlock>>>(ga,gb,gc,N);
 
+	cudaError_t err = cudaGetLastError();
+    if (err != cudaSuccess)
+        printf("Error: %s\n", cudaGetErrorString(err));
+
 	cudaEventRecord(laterEvent, 0);
 
 	cudaEventSynchronize(laterEvent);
@@ -96,6 +99,7 @@ int main()
 
 	cudaEventElapsedTime(&theTime, myEvent, laterEvent);
 
+	/*
     for (int i = 0; i < N; i++)
 	{
 		for (int j = 0; j < N; j++)
@@ -103,12 +107,12 @@ int main()
 			printf("%0.3f ", c[i+j*N]);
 		}
 		printf("\n");
-	}
+	} */
 	delete[] a;
 	delete[] b;
 	delete[] c;
 
-	printf("%0.5f ", theTime);
+	printf("%0.5f ms\n", theTime);
 	cudaEventDestroy(myEvent);
 	cudaEventDestroy(laterEvent);
     

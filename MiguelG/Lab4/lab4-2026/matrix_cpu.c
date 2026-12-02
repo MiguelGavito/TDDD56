@@ -17,7 +17,7 @@ void add_matrix(float *a, float *b, float *c, int N)
 
 int main()
 {
-	const int N = 1024;
+	const int N = 8192;
 
 	float *a = new float[N*N];
 	float *b = new float[N*N];
@@ -39,8 +39,9 @@ int main()
 	add_matrix(a, b, c, N);
 	
 	end = clock();
-	cpu_time_used = ((double) (end - start)) / CLOCKS_PER_SEC;
+	cpu_time_used = ((double) ((end - start)) / CLOCKS_PER_SEC)*1000;
 
+	/*
 	for (int i = 0; i < N; i++)
 	{
 		for (int j = 0; j < N; j++)
@@ -48,8 +49,8 @@ int main()
 			printf("%0.2f ", c[i+j*N]);
 		}
 		printf("\n");
-	}
-	printf("CPU time used: %f seconds\n", cpu_time_used);
+	} */
+	printf("CPU time used: %.3f ms\n", cpu_time_used);
 	delete[] a;
 	delete[] b;
 	delete[] c;
