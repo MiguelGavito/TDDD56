@@ -2,7 +2,7 @@
 {
   description = "CUDA development environment";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
 
   outputs = { self, nixpkgs }:
     let
@@ -21,8 +21,16 @@
           cuda.cuda_nvcc
           cuda.cuda_gdb
           cuda.cuda_cudart
-          pkgs.gcc
+          pkgs.stdenv.cc
           pkgs.gnumake
+          pkgs.pkg-config
+        ];
+
+        buildInputs = [
+          pkgs.libGL
+          pkgs.freeglut
+          pkgs.libGLU
+          pkgs.xorg.libX11
         ];
         shellHook = ''
           export LD_LIBRARY_PATH="/run/opengl-driver/lib:$LD_LIBRARY_PATH"
