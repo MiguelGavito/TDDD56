@@ -143,6 +143,52 @@ __global__ void filterShared(
 
 	}
 }
+
+__global__ void filterSep(
+	unsigned char *image, 
+	unsigned char *out, 
+	const unsigned int imagesizex, 
+	const unsigned int imagesizey, 
+	const int kernelsizex, 
+	const int kernelsizey,
+	const bool horizontal
+)
+{ 
+  // map from blockIdx to pixel position
+	int x = blockIdx.x * blockDim.x + threadIdx.x;
+	int y = blockIdx.y * blockDim.y + threadIdx.y;
+
+  	int dy, dx;
+  	unsigned int sumx, sumy, sumz;
+
+  	int divby = horizontal ? (2*kernelsizex+1) : (2*kernelsizey+1); // Works for box filters only!
+	
+	if (x < imagesizex && y < imagesizey) // If inside image
+	{
+// Filter kernel (simple box filter)
+	sumx=0;sumy=0;sumz=0;
+	if (horizontal) {
+		for(dx=-kernelsizex;dx<=kernelsizex;dx++)	
+		{
+			int xx = min(max(x+dx, 0), (int)imagesizex-1);
+			sumx += image[((y)*imagesizex+(xx))*3+0];
+			sumy += image[((y)*imagesizex+(xx))*3+1];
+			sumz += image[((y)*imagesizex+(xx))*3+2];
+		}
+	} else {
+		for(dy=-kernelsizey;dy<=kernelsizey;dy++)
+		{
+			int yy = min(max(y+dy, 0), (int)imagesizey-1);
+			sumx += image[((yy)*imagesizex+(x))*3+0];
+			sumy += image[((yy)*imagesizex+(x))*3+1];
+			sumz += image[((yy)*imagesizex+(x))*3+2];
+		}
+	}
+	out[(y*imagesizex+x)*3+0] = sumx/divby;
+	out[(y*imagesizex+x)*3+1] = sumy/divby;
+	out[(y*imagesizex+x)*3+2] = sumz/divby;
+	}
+}
 // Global variables for image data
 
 unsigned char *image, *pixels, *dev_bitmap, *dev_input;
@@ -169,6 +215,10 @@ void computeImages(int kernelsizex, int kernelsizey)
 	cudaMalloc( (void**)&dev_input, imagesizex*imagesizey*3);
 	cudaMemcpy( dev_input, image, imagesizey*imagesizex*3, cudaMemcpyHostToDevice );
 	cudaMalloc( (void**)&dev_bitmap, imagesizex*imagesizey*3);
+#if USE_SEPARABLE
+	unsigned char *dev_temp;
+	cudaMalloc( (void**)&dev_temp, imagesizex*imagesizey*3);
+#endif
 	dim3 dimBlock(BLOCKSIZE, BLOCKSIZE);
 	dim3 grid((imagesizex + BLOCKSIZE - 1) / BLOCKSIZE,(imagesizey + BLOCKSIZE - 1) / BLOCKSIZE);
 	
@@ -179,7 +229,32 @@ void computeImages(int kernelsizex, int kernelsizey)
 
 	cudaEventRecord(start);
 
-#if USE_SHARED
+#if USE_SEPARABLE
+	filterSep<<<grid,dimBlock>>>(
+		dev_input, 
+		dev_temp, 
+		imagesizex, 
+		imagesizey, 
+		kernelsizex, 
+		kernelsizey,
+		true
+	); 
+	cudaError_t error = cudaGetLastError();
+	printf("Error after first kernel: %s\n", cudaGetErrorString(error));
+
+	filterSep<<<grid,dimBlock>>>(
+		dev_temp, 
+		dev_bitmap, 
+		imagesizex, 
+		imagesizey, 
+		kernelsizex, 
+		kernelsizey,
+		false
+	);
+	cudaError_t err2 = cudaGetLastError();
+	printf("Error after second kernel: %s\n", cudaGetErrorString(err2));	
+
+#elif USE_SHARED
 	filterShared<<<grid,dimBlock,sharedBytes>>>(
 		dev_input, 
 		dev_bitmap, 
@@ -211,6 +286,9 @@ void computeImages(int kernelsizex, int kernelsizey)
 	cudaMemcpy( pixels, dev_bitmap, imagesizey*imagesizex*3, cudaMemcpyDeviceToHost );
 	cudaFree( dev_bitmap );
 	cudaFree( dev_input );
+#if USE_SEPARABLE
+	cudaFree( dev_temp );
+#endif
 }
 
 // Display images

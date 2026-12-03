@@ -45,5 +45,8 @@ naive:
 shared:
 	$(NVCC) $(CXXFLAGS) -DBLOCKSIZE=16 -DUSE_SHARED=1 filter.cu -o filter_shared $(COMMON) $(LIBS)
 
+# Separable filter
+separable:
+	$(NVCC) $(CXXFLAGS) -DBLOCKSIZE=16 -DUSE_SEPARABLE=1 filter.cu -o filter_separable $(COMMON) $(LIBS)
 clean:
-	rm -f filter_naive filter_shared
+	rm -f filter_naive filter_shared filter_separable
