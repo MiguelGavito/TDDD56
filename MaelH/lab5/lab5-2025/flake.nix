@@ -1,5 +1,5 @@
 {
-  description = "CUDA development environment";
+  description = "CUDA + OpenGL development environment";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
 
@@ -9,7 +9,7 @@
 
       pkgs = import nixpkgs {
         inherit system;
-        512config.allowUnfree = true;
+        config.allowUnfree = true;
         config.cudaSupport = true;
       };
 
@@ -23,6 +23,8 @@
           pkgs.stdenv.cc
           pkgs.gnumake
           pkgs.pkg-config
+
+          pkgs.imagemagick
         ];
 
         buildInputs = [
