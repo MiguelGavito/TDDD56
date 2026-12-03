@@ -32,8 +32,9 @@
 #define maxKernelSizeY 10
 
 // GPU settings
-#define blocksize 16
-
+#ifndef BLOCKSIZE
+#define BLOCKSIZE 16
+#endif
 
 __global__ void filter(
 	unsigned char *image, 
@@ -117,28 +118,30 @@ __global__ void filterShared(
 	}
 
 	__syncthreads();
+	if (x < imagesizex && y < imagesizey) // If inside image
+	{	
+		int localX = threadIdx.x + kernelsizex;
+		int localY = threadIdx.y + kernelsizey;
 
-	int localX = threadIdx.x + kernelsizex;
-	int localY = threadIdx.y + kernelsizey;
+		for (int dy = -kernelsizey; dy <= kernelsizey; dy++)
+			for (int dx = -kernelsizex; dx <= kernelsizex; dx++)
+			{
+				int tileX = localX + dx;
+				int tileY = localY + dy;
 
-	for (int dy = -kernelsizey; dy <= kernelsizey; dy++)
-		for (int dx = -kernelsizex; dx <= kernelsizex; dx++)
-		{
-			int tileX = localX + dx;
-			int tileY = localY + dy;
+				int index = (tileY * tileWidth + tileX) * 3;
 
-			int index = (tileY * tileWidth + tileX) * 3;
-
-			sumx += tile[index + 0];
-			sumy += tile[index + 1];
-			sumz += tile[index + 2];
-		}
+				sumx += tile[index + 0];
+				sumy += tile[index + 1];
+				sumz += tile[index + 2];
+			}
 
 
-	out[(y * imagesizex + x) * 3 + 0] = sumx / divby;
-	out[(y * imagesizex + x) * 3 + 1] = sumy / divby;
-	out[(y * imagesizex + x) * 3 + 2] = sumz / divby;
+		out[(y * imagesizex + x) * 3 + 0] = sumx / divby;
+		out[(y * imagesizex + x) * 3 + 1] = sumy / divby;
+		out[(y * imagesizex + x) * 3 + 2] = sumz / divby;
 
+	}
 }
 // Global variables for image data
 
@@ -150,6 +153,12 @@ unsigned int imagesizey, imagesizex; // Image size
 ////////////////////////////////////////////////////////////////////////////////
 void computeImages(int kernelsizex, int kernelsizey)
 {
+	cudaEvent_t start, stop;
+	float milliseconds = 0;
+
+	cudaEventCreate(&start);
+	cudaEventCreate(&stop);
+
 	if (kernelsizex > maxKernelSizeX || kernelsizey > maxKernelSizeY)
 	{
 		printf("Kernel size out of bounds!\n");
@@ -160,14 +169,17 @@ void computeImages(int kernelsizex, int kernelsizey)
 	cudaMalloc( (void**)&dev_input, imagesizex*imagesizey*3);
 	cudaMemcpy( dev_input, image, imagesizey*imagesizex*3, cudaMemcpyHostToDevice );
 	cudaMalloc( (void**)&dev_bitmap, imagesizex*imagesizey*3);
-	dim3 dimBlock(blocksize, blocksize);
-	dim3 grid((imagesizex + blocksize - 1) / blocksize,(imagesizey + blocksize - 1) / blocksize);
+	dim3 dimBlock(BLOCKSIZE, BLOCKSIZE);
+	dim3 grid((imagesizex + BLOCKSIZE - 1) / BLOCKSIZE,(imagesizey + BLOCKSIZE - 1) / BLOCKSIZE);
 	
-	int tileWidth = blocksize + 2*kernelsizex;
-	int tileHeight = blocksize + 2*kernelsizey;
+	int tileWidth = BLOCKSIZE + 2*kernelsizex;
+	int tileHeight = BLOCKSIZE + 2*kernelsizey;
 
 	int sharedBytes = tileWidth * tileHeight * 3;
 
+	cudaEventRecord(start);
+
+#if USE_SHARED
 	filterShared<<<grid,dimBlock,sharedBytes>>>(
 		dev_input, 
 		dev_bitmap, 
@@ -176,16 +188,22 @@ void computeImages(int kernelsizex, int kernelsizey)
 		kernelsizex, 
 		kernelsizey
 	); // Shared memory version
-
-	// filter<<<grid,dimBlock>>>(
-	// 	dev_input, 
-	// 	dev_bitmap, 
-	// 	imagesizex, 
-	// 	imagesizey, 
-	// 	kernelsizex, 
-	// 	kernelsizey
-	// ); // Awful load balance
+#else
+	filter<<<grid,dimBlock>>>(
+		dev_input, 
+		dev_bitmap, 
+		imagesizex, 
+		imagesizey, 
+		kernelsizex, 
+		kernelsizey
+	); // Awful load balance
+#endif	
+	cudaEventRecord(stop);
+	cudaEventSynchronize(stop);
 	cudaDeviceSynchronize();
+
+	cudaEventElapsedTime(&milliseconds, start, stop);
+	printf("Time for kernel execution: %f ms\n", milliseconds);
 //	Check for errors!
     cudaError_t err = cudaGetLastError();
     if (err != cudaSuccess)
@@ -239,7 +257,7 @@ int main( int argc, char** argv)
 
 	ResetMilli();
 
-	computeImages(3, 3);
+	computeImages(2, 2);
 
 // You can save the result to a file like this:
 //	writeppm("out.ppm", imagesizey, imagesizex, pixels);
