@@ -150,44 +150,95 @@ __global__ void filterSep(
 	const unsigned int imagesizex, 
 	const unsigned int imagesizey, 
 	const int kernelsizex, 
-	const int kernelsizey,
-	const bool horizontal
+	const int kernelsizey
 )
 { 
   // map from blockIdx to pixel position
 	int x = blockIdx.x * blockDim.x + threadIdx.x;
 	int y = blockIdx.y * blockDim.y + threadIdx.y;
 
-  	int dy, dx;
-  	unsigned int sumx, sumy, sumz;
+	int tileWidth = blockDim.x + 2 * kernelsizex;
+	int tileHeight = blockDim.y + 2 * kernelsizey;
 
-  	int divby = horizontal ? (2*kernelsizex+1) : (2*kernelsizey+1); // Works for box filters only!
+	int originalBytes = tileWidth * tileHeight * 3;
+	int horizontalOffset = (originalBytes + 3) & ~3; // Align to 4 bytes
 	
-	if (x < imagesizex && y < imagesizey) // If inside image
-	{
-// Filter kernel (simple box filter)
-	sumx=0;sumy=0;sumz=0;
-	if (horizontal) {
-		for(dx=-kernelsizex;dx<=kernelsizex;dx++)	
-		{
-			int xx = min(max(x+dx, 0), (int)imagesizex-1);
-			sumx += image[((y)*imagesizex+(xx))*3+0];
-			sumy += image[((y)*imagesizex+(xx))*3+1];
-			sumz += image[((y)*imagesizex+(xx))*3+2];
-		}
-	} else {
-		for(dy=-kernelsizey;dy<=kernelsizey;dy++)
-		{
-			int yy = min(max(y+dy, 0), (int)imagesizey-1);
-			sumx += image[((yy)*imagesizex+(x))*3+0];
-			sumy += image[((yy)*imagesizex+(x))*3+1];
-			sumz += image[((yy)*imagesizex+(x))*3+2];
-		}
+	extern __shared__ unsigned char shared[];
+
+	unsigned char *tileOriginal = shared;
+	unsigned int *tileHorizontal = reinterpret_cast<unsigned int *>(shared + horizontalOffset);
+
+	int tid = threadIdx.y * blockDim.x + threadIdx.x;
+	int numThreads = blockDim.x * blockDim.y;
+
+	for (int i = tid; i < tileWidth * tileHeight; i += numThreads) {
+		int tileX = i % tileWidth;
+		int tileY = i / tileWidth;
+
+		int globalX = blockIdx.x * blockDim.x + tileX - kernelsizex;
+		int globalY = blockIdx.y * blockDim.y + tileY - kernelsizey;
+
+		globalX = min(max(globalX, 0), (int)imagesizex - 1);
+		globalY = min(max(globalY, 0), (int)imagesizey - 1);
+
+		int srcIdx = (globalY * imagesizex + globalX) * 3;
+		int dstIdx = (tileY * tileWidth + tileX) * 3;
+
+		tileOriginal[dstIdx + 0] = image[srcIdx + 0];
+		tileOriginal[dstIdx + 1] = image[srcIdx + 1];
+		tileOriginal[dstIdx + 2] = image[srcIdx + 2];
 	}
-	out[(y*imagesizex+x)*3+0] = sumx/divby;
-	out[(y*imagesizex+x)*3+1] = sumy/divby;
-	out[(y*imagesizex+x)*3+2] = sumz/divby;
+
+	__syncthreads();
+	int  horizontalWidth = blockDim.x;
+	int horizontalElements = horizontalWidth * tileHeight;
+
+	for (int i = tid; i < horizontalElements; i += numThreads) {
+		int localX = i % horizontalWidth;
+		int localY = i / horizontalWidth;
+
+		int tileX = localX + kernelsizex; 
+		int sumR = 0, sumG = 0, sumB = 0;
+
+		for (int dx = -kernelsizex; dx <= kernelsizex; dx++) {
+			int index = (localY * tileWidth + tileX + dx) * 3;
+
+			sumR += tileOriginal[index + 0];
+			sumG += tileOriginal[index + 1];
+			sumB += tileOriginal[index + 2];
+		}
+
+		int dst = (localY * horizontalWidth + localX) * 3;
+
+		tileHorizontal[dst + 0] = sumR;
+		tileHorizontal[dst + 1] = sumG;
+		tileHorizontal[dst + 2] = sumB;
 	}
+
+	__syncthreads();
+	if (x < imagesizex && y < imagesizey){
+        int localY = threadIdx.y + kernelsizey;
+        int sumR = 0, sumG = 0, sumB = 0;
+
+        for (int dy = -kernelsizey; dy <= kernelsizey; dy++) {
+            int index =
+                ((localY + dy) * horizontalWidth + threadIdx.x) * 3;
+
+            sumR += tileHorizontal[index + 0];
+            sumG += tileHorizontal[index + 1];
+            sumB += tileHorizontal[index + 2];
+        }
+
+        int divby = (2 * kernelsizex + 1) *
+                    (2 * kernelsizey + 1);
+
+        int dst = (y * imagesizex + x) * 3;
+
+        out[dst + 0] = sumR / divby;
+        out[dst + 1] = sumG / divby;
+        out[dst + 2] = sumB / divby;
+    }
+
 }
 // Global variables for image data
 
@@ -215,44 +266,31 @@ void computeImages(int kernelsizex, int kernelsizey)
 	cudaMalloc( (void**)&dev_input, imagesizex*imagesizey*3);
 	cudaMemcpy( dev_input, image, imagesizey*imagesizex*3, cudaMemcpyHostToDevice );
 	cudaMalloc( (void**)&dev_bitmap, imagesizex*imagesizey*3);
-#if USE_SEPARABLE
-	unsigned char *dev_temp;
-	cudaMalloc( (void**)&dev_temp, imagesizex*imagesizey*3);
-#endif
 	dim3 dimBlock(BLOCKSIZE, BLOCKSIZE);
 	dim3 grid((imagesizex + BLOCKSIZE - 1) / BLOCKSIZE,(imagesizey + BLOCKSIZE - 1) / BLOCKSIZE);
 	
 	int tileWidth = BLOCKSIZE + 2*kernelsizex;
 	int tileHeight = BLOCKSIZE + 2*kernelsizey;
 
-	int sharedBytes = tileWidth * tileHeight * 3;
+	int originalBytes = tileWidth * tileHeight * 3;
+	int horizontalOffset = (originalBytes + 3) & ~3; // Align to 4 bytes
+	
+	int sharedBytes = horizontalOffset + BLOCKSIZE * tileHeight * 3 * sizeof(unsigned int);
 
 	cudaEventRecord(start);
 
 #if USE_SEPARABLE
-	filterSep<<<grid,dimBlock>>>(
+	filterSep<<<grid,dimBlock,sharedBytes>>>(
 		dev_input, 
-		dev_temp, 
-		imagesizex, 
-		imagesizey, 
-		kernelsizex, 
-		kernelsizey,
-		true
-	); 
-	cudaError_t error = cudaGetLastError();
-	printf("Error after first kernel: %s\n", cudaGetErrorString(error));
-
-	filterSep<<<grid,dimBlock>>>(
-		dev_temp, 
 		dev_bitmap, 
 		imagesizex, 
 		imagesizey, 
 		kernelsizex, 
-		kernelsizey,
-		false
-	);
-	cudaError_t err2 = cudaGetLastError();
-	printf("Error after second kernel: %s\n", cudaGetErrorString(err2));	
+		kernelsizey
+	); 
+	cudaError_t error = cudaGetLastError();
+	printf("Error after first kernel: %s\n", cudaGetErrorString(error));
+
 
 #elif USE_SHARED
 	filterShared<<<grid,dimBlock,sharedBytes>>>(
@@ -286,9 +324,6 @@ void computeImages(int kernelsizex, int kernelsizey)
 	cudaMemcpy( pixels, dev_bitmap, imagesizey*imagesizex*3, cudaMemcpyDeviceToHost );
 	cudaFree( dev_bitmap );
 	cudaFree( dev_input );
-#if USE_SEPARABLE
-	cudaFree( dev_temp );
-#endif
 }
 
 // Display images
