@@ -162,7 +162,8 @@ __global__ void filterSep(
 
 	int originalBytes = tileWidth * tileHeight * 3;
 	int horizontalOffset = (originalBytes + 3) & ~3; // Align to 4 bytes
-	
+	// int horizontalOffset = originalBytes; // Align to 4 bytes
+
 	extern __shared__ unsigned char shared[];
 
 	unsigned char *tileOriginal = shared;
@@ -240,6 +241,187 @@ __global__ void filterSep(
     }
 
 }
+
+// filter Gausian
+__global__ void filterGaussian(
+	unsigned char *image, 
+	unsigned char *out, 
+	const unsigned int imagesizex, 
+	const unsigned int imagesizey, 
+	const int kernelsizex, 
+	const int kernelsizey
+)
+{ 
+  // map from blockIdx to pixel position
+	int x = blockIdx.x * blockDim.x + threadIdx.x;
+	int y = blockIdx.y * blockDim.y + threadIdx.y;
+
+	int tileWidth = blockDim.x + 2 * kernelsizex;
+	int tileHeight = blockDim.y + 2 * kernelsizey;
+	// int horizontalOffset = originalBytes; // Align to 4 bytes
+
+	extern __shared__ unsigned char shared[];
+
+	int tilePixels = tileWidth * tileHeight;
+	int originalBytes = tilePixels * 3;
+	int tempBytes = tilePixels * 3 * sizeof(unsigned int);
+
+	int offsetA = (originalBytes + 3) & ~3; // Align to 4 bytes
+	int offsetB = offsetA + tempBytes;
+
+	unsigned char *tileOriginal = shared;
+	unsigned int *tileA = reinterpret_cast<unsigned int *>(shared + offsetA);
+	unsigned int *tileB = reinterpret_cast<unsigned int *>(shared + offsetB);
+
+	int tid = threadIdx.y * blockDim.x + threadIdx.x;
+	int numThreads = blockDim.x * blockDim.y;
+
+	for (int i = tid; i < tileWidth * tileHeight; i += numThreads) {
+		int tileX = i % tileWidth;
+		int tileY = i / tileWidth;
+
+		int globalX = blockIdx.x * blockDim.x + tileX - kernelsizex;
+		int globalY = blockIdx.y * blockDim.y + tileY - kernelsizey;
+
+		globalX = min(max(globalX, 0), (int)imagesizex - 1);
+		globalY = min(max(globalY, 0), (int)imagesizey - 1);
+
+		int srcIdx = (globalY * imagesizex + globalX) * 3;
+		int dstIdx = (tileY * tileWidth + tileX) * 3;
+
+		tileOriginal[dstIdx + 0] = image[srcIdx + 0];
+		tileOriginal[dstIdx + 1] = image[srcIdx + 1];
+		tileOriginal[dstIdx + 2] = image[srcIdx + 2];
+	}
+
+	__syncthreads();
+	for (int i = tid; i < tilePixels * 3; i += numThreads){
+		tileA[i] = tileOriginal[i];
+	}
+	__syncthreads();
+
+	int passes = 2 * kernelsizex;
+
+	// repeat the horizontal filter for the size of the kernel
+	for (int pass = 0; pass < passes; pass++){
+		
+		int currentWidth = blockDim.x + (passes - 1 - pass);
+		int horizontalElements = currentWidth * tileHeight;
+
+		for (int i = tid; i <  horizontalElements; i += numThreads) {
+
+			int localX = i % currentWidth;
+			int localY = i / currentWidth;
+
+			int tileX = localX; 
+		
+			int sumR = 0, sumG = 0, sumB = 0;
+
+			// 1 x 1 filter gaussian
+			for (int dx = 0; dx < 2; dx++) {
+				int index = (localY * tileWidth + tileX + dx) * 3;
+
+				sumR += tileA[index + 0];
+				sumG += tileA[index + 1];
+				sumB += tileA[index + 2];
+			}
+
+			int dst = (localY * tileWidth + localX) * 3;
+
+			tileB[dst + 0] = sumR;
+			tileB[dst + 1] = sumG;
+			tileB[dst + 2] = sumB;
+
+
+		}
+		__syncthreads();
+
+		unsigned int *temp = tileA;
+		tileA = tileB;
+		tileB = temp;
+	}	
+
+	__syncthreads();
+	passes = 2 * kernelsizey;
+
+	for (int pass = 0; pass < passes; pass++){
+		
+		int currentHeight = blockDim.y + (passes - 1 - pass);
+		int verticalElements = blockDim.x * currentHeight;
+
+		for (int i = tid; i < verticalElements; i += numThreads) {
+			int localX = i % blockDim.x;
+			int localY = i / blockDim.x;
+
+			int sumR = 0, sumG = 0, sumB = 0;
+
+			// 1 x 1 filter gaussian
+			for (int dy = 0; dy < 2; dy++) {
+				int index =
+					((localY + dy) * tileWidth + localX) * 3;
+
+				sumR += tileA[index + 0];
+				sumG += tileA[index + 1];
+				sumB += tileA[index + 2];
+			}
+
+			int dst = (localY * tileWidth + localX) * 3;
+
+			tileB[dst + 0] = sumR;
+			tileB[dst + 1] = sumG;
+			tileB[dst + 2] = sumB;
+		}
+		__syncthreads();
+
+		unsigned int *temp = tileA;
+		tileA = tileB;
+		tileB = temp;
+	}
+	__syncthreads();
+
+	if (x < imagesizex && y < imagesizey){
+		int localX = threadIdx.x;
+		int localY = threadIdx.y;
+
+		int src = (localY * tileWidth + localX) * 3;
+		int dst = (y * imagesizex + x) * 3;
+
+		int passesX = 2 * kernelsizex;
+		int passesY = 2 * kernelsizey;
+
+		unsigned int divby = 1 << (passesX + passesY); // 2^(passesX + passesY) 
+
+		out[dst + 0] = tileA[src + 0] / divby;
+		out[dst + 1] = tileA[src + 1] / divby;
+		out[dst + 2] = tileA[src + 2] / divby;
+	}
+	// // repeat the vertical filter for the size of the kernel
+	// if (x < imagesizex && y < imagesizey){
+	// 	int localY = threadIdx.y + kernelsizey;
+	// 	int sumR = 0, sumG = 0, sumB = 0;
+
+	// 	for (int dy = -kernelsizey; dy <= kernelsizey; dy++) {
+	// 		int index =
+	// 			((localY + dy) * horizontalWidth + threadIdx.x) * 3;
+
+	// 		sumR += tileHorizontal[index + 0];
+	// 		sumG += tileHorizontal[index + 1];
+	// 		sumB += tileHorizontal[index + 2];
+	// 	}
+
+	// 	int divby = (2 * kernelsizex + 1) *
+	// 				(2 * kernelsizey + 1);
+
+	// 	int dst = (y * imagesizex + x) * 3;
+
+	// 	out[dst + 0] = sumR / divby;
+	// 	out[dst + 1] = sumG / divby;
+	// 	out[dst + 2] = sumB / divby;
+	// }
+
+}
+
+
 // Global variables for image data
 
 unsigned char *image, *pixels, *dev_bitmap, *dev_input;
@@ -272,14 +454,28 @@ void computeImages(int kernelsizex, int kernelsizey)
 	int tileWidth = BLOCKSIZE + 2*kernelsizex;
 	int tileHeight = BLOCKSIZE + 2*kernelsizey;
 
-	int originalBytes = tileWidth * tileHeight * 3;
+	int tilePixels = tileWidth * tileHeight;
+
+	int originalBytes = tilePixels * 3;
+	int tempBytes = tilePixels * 3 * sizeof(unsigned int);
+
 	int horizontalOffset = (originalBytes + 3) & ~3; // Align to 4 bytes
-	
-	int sharedBytes = horizontalOffset + BLOCKSIZE * tileHeight * 3 * sizeof(unsigned int);
+
+	int sharedBytes = horizontalOffset + 2 * tempBytes; // Total shared memory size);
 
 	cudaEventRecord(start);
-
-#if USE_SEPARABLE
+#if USE_GAUSSIAN
+	filterGaussian<<<grid,dimBlock,sharedBytes>>>(
+		dev_input, 
+		dev_bitmap, 
+		imagesizex, 
+		imagesizey, 
+		kernelsizex, 
+		kernelsizey
+	); // Gaussian filter
+	cudaError_t error = cudaGetLastError();
+	printf("Error after first kernel: %s\n", cudaGetErrorString(error));
+#elif USE_SEPARABLE
 	filterSep<<<grid,dimBlock,sharedBytes>>>(
 		dev_input, 
 		dev_bitmap, 
@@ -370,7 +566,7 @@ int main( int argc, char** argv)
 
 	ResetMilli();
 
-	computeImages(4, 4);
+	computeImages(5, 5);
 
 // You can save the result to a file like this:
 //	writeppm("out.ppm", imagesizey, imagesizex, pixels);

@@ -48,5 +48,10 @@ shared:
 # Separable filter
 separable:
 	$(NVCC) $(CXXFLAGS) -DBLOCKSIZE=16 -DUSE_SEPARABLE=1 filter.cu -o filter_separable $(COMMON) $(LIBS)
+
+# Gaussian filter
+gaussian:
+	$(NVCC) $(CXXFLAGS) -DBLOCKSIZE=16 -DUSE_GAUSSIAN=1 filter.cu -o filter_gaussian $(COMMON) $(LIBS)
+
 clean:
-	rm -f filter_naive filter_shared filter_separable
+	rm -f filter_naive filter_shared filter_separable filter_gaussian
