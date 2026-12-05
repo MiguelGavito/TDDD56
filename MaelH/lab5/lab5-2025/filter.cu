@@ -566,7 +566,7 @@ int main( int argc, char** argv)
 
 	ResetMilli();
 
-	computeImages(5, 5);
+	computeImages(7, 7);
 
 // You can save the result to a file like this:
 //	writeppm("out.ppm", imagesizey, imagesizex, pixels);

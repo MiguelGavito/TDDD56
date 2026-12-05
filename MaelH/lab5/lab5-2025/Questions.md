@@ -26,15 +26,17 @@ is really big the difference, with a 32 x 32 block is more than 100x times faste
 0.469344 ms shared
 ## Part 3 
 QUESTION: How much speedup did you get over the non-separated? For what filter size?
-
+a little more fastere than the naive and low pass one
 
 ## Part 4
 QUESTION: Compare the visual result to that of the box filter. Is the image LP-filtered with the weighted kernel noticeably better?
+pretty much, even with a more slim filter the image is well. and less cubes on the image.
 
 QUESTION: What was the difference in time to a box filter of somewhat equivalent size (7x7)?
+much better the gaussi
 
 QUESTION: If you want to make a weighted kernel customizable by weights from the host, how would you deliver the weights to the GPU?
-
+would allocate some memory to a matrix (array) and that would be a variable of the gpu function,
 
 ## Part 5
 QUESTION: What kind of algorithm did you implement for finding the median?
