@@ -810,7 +810,7 @@ int main( int argc, char** argv)
 
 	ResetMilli();
 
-	computeImages(2,2); // Kernel size 7x7
+	computeImages(4,4); // Kernel size 7x7
 
 // You can save the result to a file like this:
 //	writeppm("out.ppm", imagesizey, imagesizex, pixels);
