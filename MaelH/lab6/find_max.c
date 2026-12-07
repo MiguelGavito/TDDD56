@@ -20,7 +20,7 @@
   #include <OpenGL/gl.h>
 #else
   #include <CL/cl.h>
-  #include <GL/glut.h>
+//   #include <GL/glut.h>
 #endif
 #include "CLutilities.h"
 #include "milli.h"
