@@ -46,3 +46,5 @@ QUESTION: What filter size was best for reducing noise?
 QUESTION (non-mandatory): Compare the result of the separable and full median filters.
 
 QUESTION (non-mandatory): Compare the difference in performance of the separable and full median filters.
+
+./filter_naive img1-noisy.ppm

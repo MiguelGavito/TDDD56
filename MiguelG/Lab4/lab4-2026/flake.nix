@@ -10,7 +10,7 @@
 
       pkgs = import nixpkgs {
         inherit system;
-        config.allowUnfree = true;
+        512config.allowUnfree = true;
         config.cudaSupport = true;
       };
 
