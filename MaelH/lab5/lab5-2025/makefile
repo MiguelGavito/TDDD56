@@ -53,5 +53,9 @@ separable:
 gaussian:
 	$(NVCC) $(CXXFLAGS) -DBLOCKSIZE=16 -DUSE_GAUSSIAN=1 filter.cu -o filter_gaussian $(COMMON) $(LIBS)
 
+# Median filter
+median:
+	$(NVCC) $(CXXFLAGS) -DBLOCKSIZE=16 -DUSE_MEDIAN=1 filter.cu -o filter_median $(COMMON) $(LIBS)
+
 clean:
-	rm -f filter_naive filter_shared filter_separable filter_gaussian
+	rm -f filter_naive filter_shared filter_separable filter_gaussian filter_median

@@ -36,6 +36,20 @@
 #define BLOCKSIZE 16
 #endif
 
+__device__ void insertionSort(unsigned char values[], int n) {
+    for (int i = 1; i < n; i++) {
+        unsigned char key = values[i];
+        int j = i - 1;
+
+        while (j >= 0 && values[j] > key) {
+            values[j + 1] = values[j];
+            j--;
+        }
+
+        values[j + 1] = key;
+    }
+}
+
 __global__ void filter(
 	unsigned char *image, 
 	unsigned char *out, 
@@ -421,6 +435,103 @@ __global__ void filterGaussian(
 
 }
 
+__global__ void filterMedian(
+	unsigned char *image,
+	unsigned char *out,
+	const unsigned int imagesizex,
+	const unsigned int imagesizey,
+	const int kernelsizex,
+	const int kernelsizey
+)
+{
+	// map from blockIdx to pixel position
+	int x = blockIdx.x * blockDim.x + threadIdx.x;
+	int y = blockIdx.y * blockDim.y + threadIdx.y;
+
+	int tileWidth = blockDim.x + 2 * kernelsizex;
+	int tileHeight = blockDim.y + 2 * kernelsizey;
+
+  int filterSize = (2 * kernelsizex + 1) * (2 * kernelsizey + 1);
+
+	extern __shared__ unsigned char tile[];
+
+	// sum is not needed for median filter
+	// int sumx = 0, sumy = 0, sumz = 0;
+
+	// we create an array to hold the pixel valies for the median filter
+  // each one for one color canal
+	unsigned char *rValues = new unsigned char[(2 * kernelsizex + 1) * (2 * kernelsizey + 1)];
+	unsigned char *gValues = new unsigned char[(2 * kernelsizex + 1) * (2 * kernelsizey + 1)];
+	unsigned char *bValues = new unsigned char[(2 * kernelsizex + 1) * (2 * kernelsizey + 1)];
+
+  // for median this is not needed
+	// int divby = (2 * kernelsizex + 1) * (2 * kernelsizey + 1); // Works for box filters only!
+
+	int tid = threadIdx.y * blockDim.x + threadIdx.x;
+	int numThreads = blockDim.x * blockDim.y;
+
+	for (int i = tid; i < tileWidth * tileHeight; i += numThreads){
+		int tileX = i % tileWidth;
+		int tileY = i / tileWidth;
+
+		int globalX = blockIdx.x * blockDim.x + tileX - kernelsizex;
+		int globalY = blockIdx.y * blockDim.y + tileY - kernelsizey;
+
+		globalX = min(max(globalX, 0), (int)imagesizex - 1);
+		globalY = min(max(globalY, 0), (int)imagesizey - 1);
+
+		int srcIdx = (globalY * imagesizex + globalX) * 3;
+		int dstIdx = (tileY * tileWidth + tileX) * 3;
+
+		tile[dstIdx + 0] = image[srcIdx + 0];
+		tile[dstIdx + 1] = image[srcIdx + 1];
+		tile[dstIdx + 2] = image[srcIdx + 2];
+	}
+
+	__syncthreads();
+	if (x < imagesizex && y < imagesizey) // If inside image
+	{	
+		int localX = threadIdx.x + kernelsizex;
+		int localY = threadIdx.y + kernelsizey;
+
+		for (int dy = -kernelsizey; dy <= kernelsizey; dy++)
+    {
+			for (int dx = -kernelsizex; dx <= kernelsizex; dx++)
+			{
+        // get index in the filter for median
+        int filterWidth = 2 * kernelsizex + 1;
+
+        int idxFilter = (dy + kernelsizey) * filterWidth + (dx + kernelsizex);
+
+				int tileX = localX + dx;
+				int tileY = localY + dy;
+
+				int index = (tileY * tileWidth + tileX) * 3;
+
+				rValues[idxFilter] = tile[index + 0];
+				gValues[idxFilter] = tile[index + 1];
+				bValues[idxFilter] = tile[index + 2];
+			}
+    }
+
+    // sort the rgb values arrays
+    // using insertion sort O(n)
+    
+    insertionSort(rValues, filterSize);
+    insertionSort(gValues, filterSize);
+    insertionSort(bValues, filterSize);
+
+    int medianR = rValues[filterSize/2];
+    int medianG = gValues[filterSize/2];
+    int medianB = bValues[filterSize/2];
+
+
+		out[(y * imagesizex + x) * 3 + 0] = medianR;
+		out[(y * imagesizex + x) * 3 + 1] = medianG;
+		out[(y * imagesizex + x) * 3 + 2] = medianB;
+
+	}
+}
 
 // Global variables for image data
 
@@ -464,7 +575,19 @@ void computeImages(int kernelsizex, int kernelsizey)
 	int sharedBytes = horizontalOffset + 2 * tempBytes; // Total shared memory size);
 
 	cudaEventRecord(start);
-#if USE_GAUSSIAN
+
+#if USE_MEDIAN
+	filterMedian<<<grid,dimBlock,sharedBytes>>>(
+		dev_input, 
+		dev_bitmap, 
+		imagesizex, 
+		imagesizey, 
+		kernelsizex, 
+		kernelsizey
+	); // Median filter
+	cudaError_t error = cudaGetLastError();
+	printf("Error after first kernel: %s\n", cudaGetErrorString(error));
+#elif USE_GAUSSIAN
 	filterGaussian<<<grid,dimBlock,sharedBytes>>>(
 		dev_input, 
 		dev_bitmap, 
