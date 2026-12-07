@@ -1,4 +1,4 @@
-// Lab 5, image filters with CUDA9
+
 
 // Compile with a command-line similar to Lab 4:
 // nvcc filter.cu -o filter milli.cpp readppm.ccp -lGL -lglut
@@ -36,6 +36,31 @@
 #define BLOCKSIZE 16
 #endif
 
+__device__ int partition(int arr[], int left, int right, int pivotIndex) {
+    int pivotValue = arr[pivotIndex];
+    int storeIndex = left;
+    // Move pivot to end
+    int temp = arr[pivotIndex]; arr[pivotIndex] = arr[right]; arr[right] = temp;
+    for (int i = left; i < right; i++) {
+        if (arr[i] < pivotValue) {
+            temp = arr[storeIndex]; arr[storeIndex] = arr[i]; arr[i] = temp;
+            storeIndex++;
+        }
+    }
+    // Move pivot to final place
+    temp = arr[storeIndex]; arr[storeIndex] = arr[right]; arr[right] = temp;
+    return storeIndex;
+}
+
+__device__ int quickSelect(int arr[], int left, int right, int k) {
+    if (left == right) return arr[left];
+    int pivotIndex = left + (right - left) / 2;
+    pivotIndex = partition(arr, left, right, pivotIndex);
+    if (k == pivotIndex) return arr[k];
+    else if (k < pivotIndex) return quickSelect(arr, left, pivotIndex - 1, k);
+    else return quickSelect(arr, pivotIndex + 1, right, k);
+}
+
 __device__ void insertionSort(unsigned char values[], int n) {
     for (int i = 1; i < n; i++) {
         unsigned char key = values[i];
@@ -46,7 +71,7 @@ __device__ void insertionSort(unsigned char values[], int n) {
             j--;
         }
 
-        values[j + 1] = key9
+        values[j + 1] = key;
     }
 }
 
@@ -270,7 +295,7 @@ __global__ void filterGaussian(
 	int x = blockIdx.x * blockDim.x + threadIdx.x;
 	int y = blockIdx.y * blockDim.y + threadIdx.y;
 
-	int tileWidth = blockDim.x + 2 * kernelsizex9
+	int tileWidth = blockDim.x + 2 * kernelsizex;
 	int tileHeight = blockDim.y + 2 * kernelsizey;
 	// int horizontalOffset = originalBytes; // Align to 4 bytes
 
@@ -440,7 +465,8 @@ __global__ void filterGaussian(
 __global__ void filterMedian(
 	unsigned char *image,unsigned char *out,
 	const unsigned int imagesizex,const unsigned int imagesizey,
-	const int kernelsizex,const int kernelsizey
+	const int kernelsizex,const int kernelsizey,
+	workspace
 )
 {
 	// map from blockIdx to pixel position
@@ -547,41 +573,83 @@ __global__ void filterMedian(
 	const int kernelsizex,const int kernelsizey
 )
 {
-	// map from blockIdx to pixel position
 	int x = blockIdx.x * blockDim.x + threadIdx.x;
-	int y = blockIdx.y * blockDim.y + threadIdx.y;
+    int y = blockIdx.y * blockDim.y + threadIdx.y;
 
-	int tileWidth = blockDim.x + 2 * kernelsizex;
-	int tileHeight = blockDim.y + 2 * kernelsizey;
+    int tileHeight = blockDim.y + 2 * kernelsizey;
 
-	extern __shared__ unsigned char tile[];
+    extern __shared__ unsigned char tileHorizontal[];
 
-	int tid = threadIdx.y * blockDim.x + threadIdx.x;
-	int numThreads = blockDim.x * blockDim.y;
+    int tid = threadIdx.y * blockDim.x + threadIdx.x;
+    int numThreads = blockDim.x * blockDim.y;
 
-	for (int i = tid; i < tileWidth * tileHeight; i += numThreads){
-		int tileX = i % tileWidth;
-		int tileY = i / tileWidth;
+    int width = 2 * kernelsizex + 1;
 
-		int globalX = blockIdx.x * blockDim.x + tileX - kernelsizex;
-		int globalY = blockIdx.y * blockDim.y + tileY - kernelsizey;
+    // PASS 1: Calculate horizontal medians.
+    // Include halo rows for the vertical pass.
 
-		globalX = min(max(globalX, 0), (int)imagesizex - 1);
-		globalY = min(max(globalY, 0), (int)imagesizey - 1);
+    for (int i = tid; i < blockDim.x * tileHeight;
+         i += numThreads)
+    {
+        int localX = i % blockDim.x;
+        int localY = i / blockDim.x;
 
-		int srcIdx = (globalY * imagesizex + globalX) * 3;
-		int dstIdx = (tileY * tileWidth + tileX) * 3;
+        int globalX = blockIdx.x * blockDim.x + localX;
+        int globalY = blockIdx.y * blockDim.y
+                      + localY - kernelsizey;
 
-		tile[dstIdx + 0] = image[srcIdx + 0];
-		tile[dstIdx + 1] = image[srcIdx + 1];
-		tile[dstIdx + 2] = image[srcIdx + 2];
-	}
+        globalY = min(max(globalY, 0), (int)imagesizey - 1);
 
-	__syncthreads();
-	if (x < imagesizex && y < imagesizey) // If inside image
-	{
+        for (int c = 0; c < 3; c++)
+        {
+            unsigned char values[2 * maxKernelSizeX + 1];
 
-	}
+            for (int dx = -kernelsizex;
+                 dx <= kernelsizex; dx++)
+            {
+                int xx = min(max(globalX + dx, 0),
+                             (int)imagesizex - 1);
+
+                values[dx + kernelsizex] =
+                    image[(globalY * imagesizex + xx) * 3 + c];
+            }
+
+            insertionSort(values, width);
+
+            int index = (localY * blockDim.x + localX) * 3 + c;
+
+            tileHorizontal[index] = values[kernelsizex];
+        }
+    }
+
+    // Make sure all horizontal medians are ready.
+    __syncthreads();
+
+    // PASS 2: Calculate vertical median.
+    if (x < imagesizex && y < imagesizey)
+    {
+        int localY = threadIdx.y + kernelsizey;
+
+        for (int c = 0; c < 3; c++)
+        {
+            unsigned char values[2 * maxKernelSizeY + 1];
+
+            for (int dy = -kernelsizey;
+                 dy <= kernelsizey; dy++)
+            {
+                int index =
+                    ((localY + dy) * blockDim.x + threadIdx.x) * 3 + c;
+
+                values[dy + kernelsizey] = tileHorizontal[index];
+            }
+
+			// quickSelect(values, 0, 2 * kernelsizey, kernelsizey);
+            insertionSort(values, 2 * kernelsizey + 1);
+
+            out[(y * imagesizex + x) * 3 + c] =
+                values[kernelsizey];
+        }
+    }
 }
 
 // Global variables for image data
@@ -695,7 +763,7 @@ void computeImages(int kernelsizex, int kernelsizey)
 	cudaMemcpy( pixels, dev_bitmap, imagesizey*imagesizex*3, cudaMemcpyDeviceToHost );
 	cudaFree( dev_bitmap );
 	cudaFree( dev_input );
-	cudaFree( workspace );
+	// cudaFree( workspace );
 }
 
 // Display images
@@ -742,7 +810,7 @@ int main( int argc, char** argv)
 
 	ResetMilli();
 
-	computeImages(9, 9);
+	computeImages(2,2); // Kernel size 7x7
 
 // You can save the result to a file like this:
 //	writeppm("out.ppm", imagesizey, imagesizex, pixels);
