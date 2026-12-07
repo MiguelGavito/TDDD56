@@ -581,6 +581,9 @@ __global__ void filterMedian(
 	if (x < imagesizex && y < imagesizey) // If inside image
 	{
 
+	}
+}
+
 // Global variables for image data
 
 unsigned char *image, *pixels, *dev_bitmap, *dev_input;
