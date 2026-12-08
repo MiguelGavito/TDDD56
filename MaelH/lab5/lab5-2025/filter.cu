@@ -36,7 +36,7 @@
 #define BLOCKSIZE 16
 #endif
 
-__device__ int partition(int arr[], int left, int right, int pivotIndex) {
+__device__ int partition(unsigned char arr[], int left, int right, int pivotIndex) {
     int pivotValue = arr[pivotIndex];
     int storeIndex = left;
     // Move pivot to end
@@ -52,7 +52,7 @@ __device__ int partition(int arr[], int left, int right, int pivotIndex) {
     return storeIndex;
 }
 
-__device__ int quickSelect(int arr[], int left, int right, int k) {
+__device__ int quickSelect(unsigned char arr[], int left, int right, int k) {
     if (left == right) return arr[left];
     int pivotIndex = left + (right - left) / 2;
     pivotIndex = partition(arr, left, right, pivotIndex);
@@ -73,6 +73,26 @@ __device__ void insertionSort(unsigned char values[], int n) {
 
         values[j + 1] = key;
     }
+}
+
+__device__ int find_median(
+	unsigned char arr[], int start, int size, int offset, int stride,
+	int lowerBound, int upperBound
+) {
+	int occurrences[256] = {0};
+	for (int i = 0; i < size; i++) {
+		int index = start + offset + i * stride;
+		index = min(max(index, lowerBound), upperBound);
+		occurrences[arr[index]]++;
+	}
+
+	int count = 0;
+	for (int value = 0; value < 256; value++) {
+		count += occurrences[value];
+		if (count > size / 2)
+			return value;
+	}
+	return 0;
 }
 
 __global__ void filter(
@@ -599,26 +619,18 @@ __global__ void filterMedian(
                       + localY - kernelsizey;
 
         globalY = min(max(globalY, 0), (int)imagesizey - 1);
+		int tileIndex = (localY * blockDim.x + localX) * 3;
+		int rowStart = (globalY * imagesizex) * 3;
+		int rowFirst = rowStart;
+		int rowLast = rowStart + ((int)imagesizex - 1) * 3;
 
         for (int c = 0; c < 3; c++)
         {
-            unsigned char values[2 * maxKernelSizeX + 1];
-
-            for (int dx = -kernelsizex;
-                 dx <= kernelsizex; dx++)
-            {
-                int xx = min(max(globalX + dx, 0),
-                             (int)imagesizex - 1);
-
-                values[dx + kernelsizex] =
-                    image[(globalY * imagesizex + xx) * 3 + c];
-            }
-
-            insertionSort(values, width);
-
-            int index = (localY * blockDim.x + localX) * 3 + c;
-
-            tileHorizontal[index] = values[kernelsizex];
+			int centerIndex = (globalY * imagesizex + globalX) * 3 + c;
+			tileHorizontal[tileIndex + c] = find_median(
+				image, centerIndex, width, -kernelsizex * 3, 3,
+				rowFirst + c, rowLast + c
+			);
         }
     }
 
@@ -628,26 +640,21 @@ __global__ void filterMedian(
     // PASS 2: Calculate vertical median.
     if (x < imagesizex && y < imagesizey)
     {
+		int localX = threadIdx.x;
         int localY = threadIdx.y + kernelsizey;
+
+		int verticalSize = 2 * kernelsizey + 1;
+		int sharedBytes = tileHeight * blockDim.x * 3;
 
         for (int c = 0; c < 3; c++)
         {
-            unsigned char values[2 * maxKernelSizeY + 1];
-
-            for (int dy = -kernelsizey;
-                 dy <= kernelsizey; dy++)
-            {
-                int index =
-                    ((localY + dy) * blockDim.x + threadIdx.x) * 3 + c;
-
-                values[dy + kernelsizey] = tileHorizontal[index];
-            }
-
-			// quickSelect(values, 0, 2 * kernelsizey, kernelsizey);
-            insertionSort(values, 2 * kernelsizey + 1);
-
-            out[(y * imagesizex + x) * 3 + c] =
-                values[kernelsizey];
+			int centerIndex = (localY * blockDim.x + localX) * 3 + c;
+			int rowStride = blockDim.x * 3;
+			out[(y * imagesizex + x) * 3 + c] = find_median(
+				tileHorizontal, centerIndex, verticalSize,
+				-kernelsizey * rowStride, rowStride,
+				0, sharedBytes - 1
+			);
         }
     }
 }
@@ -810,7 +817,7 @@ int main( int argc, char** argv)
 
 	ResetMilli();
 
-	computeImages(4,4); // Kernel size 7x7
+	computeImages(4,4); 
 
 // You can save the result to a file like this:
 //	writeppm("out.ppm", imagesizey, imagesizex, pixels);
