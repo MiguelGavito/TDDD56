@@ -1,0 +1,91 @@
+#pragma once
+
+// Hack to fix Apple bug
+#ifndef _Static_assert
+#  define _Static_assert(expr, msg) static_assert(expr, msg)
+#endif
+//#include <mach/message.h>
+
+#ifndef CL_TARGET_OPENCL_VERSION
+#define CL_TARGET_OPENCL_VERSION 300
+#endif
+
+// Deprecated operators are still accessible in this version
+#define SKEPU_ENABLE_DEPRECATED_OPERATOR
+
+
+#if defined(SKEPU_OPENMP) && (defined(SKEPU_CUDA) || defined(SKEPU_OPENCL))
+# define SKEPU_HYBRID
+
+# if defined(SKEPU_CUDA) && !(defined(SKEPU_OPENCL) && defined(SKEPU_HYBRID_FORCE_OPENCL))
+#  define SKEPU_HYBRID_USE_CUDA
+# endif
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <memory>
+
+// math functions that user functions call without std::
+using std::abs;
+using std::isinf;
+using std::isnan;
+using std::max;
+using std::min;
+
+// MPI backend (SKEPU_MPI): the node-level library below is compiled under the namespace name skepu_node, and the
+// MPI backend (skepu3/mpi, at the end of this file) is the namespace skepu, which has everything of the node-level
+// library except the distributed containers and the skeleton instances that work on them.
+#ifdef SKEPU_MPI
+# define skepu skepu_node
+#endif
+
+#include "skepu3/impl/backend.hpp"
+#include "skepu3/backend/helper_methods.h"
+#include "skepu3/impl/common.hpp"
+#include "skepu3/impl/external.hpp"
+#include "skepu3/backend/hybrid_tuner.h"
+
+//#ifndef SKEPU_PRECOMPILED
+
+#include "skepu3/map.hpp"
+#include "skepu3/reduce.hpp"
+#include "skepu3/scan.hpp"
+#include "skepu3/mapoverlap/mapoverlap_1d.hpp"
+#include "skepu3/mapoverlap/mapoverlap_2d.hpp"
+#include "skepu3/mapoverlap/mapoverlap_3d.hpp"
+#include "skepu3/mapoverlap/mapoverlap_4d.hpp"
+#include "skepu3/mapreduce.hpp"
+#include "skepu3/mappairs.hpp"
+#include "skepu3/mappairsreduce.hpp"
+
+//#else
+
+#ifdef SKEPU_PRECOMPILED
+
+#include "skepu3/backend/map.h"
+#include "skepu3/backend/reduce.h"
+#include "skepu3/backend/mapreduce.h"
+#include "skepu3/backend/scan.h"
+#include "skepu3/backend/mapoverlap/mapoverlap_1d.h"
+#include "skepu3/backend/mapoverlap/mapoverlap_2d.h"
+#include "skepu3/backend/mapoverlap/mappool_1d.h"
+#include "skepu3/backend/mapoverlap/mapoverlap_3d.h"
+#include "skepu3/backend/mapoverlap/mapoverlap_4d.h"
+#include "skepu3/backend/mappairs.h"
+#include "skepu3/backend/mappairsreduce.h"
+
+
+#endif // SKEPU_PRECOMPILED
+
+#include "skepu3/impl/container_helpers.hpp"
+#include "skepu3/impl/external_chunks.hpp"
+
+#ifdef SKEPU_MPI
+# undef skepu
+# include "skepu3/mpi/mpi.hpp"
+#endif
+//#include "skepu3/impl/fusion.hpp"
+//#include "skepu3/impl/pipe.hpp"
+//#include "skepu3/impl/lineage.hpp"

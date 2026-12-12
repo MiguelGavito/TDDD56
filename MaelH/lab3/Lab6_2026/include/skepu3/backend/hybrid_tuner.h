@@ -1,0 +1,147 @@
+#pragma once
+
+#include <skepu3/backend/tuner.h>
+
+#define SKEPU_HYBRID_TUNE_CPU_THREADS 16
+#define SKEPU_HYBRID_MEASURE_REPEATS 5
+#define SKEPU_HYBRID_ARG_NUM_STEPS 10
+#define SKEPU_HYBRID_ARG_SIZE_MIN 1024
+#define SKEPU_HYBRID_ARG_SIZE_MAX (1 << 20)
+
+namespace skepu
+{	
+	namespace backend
+	{
+		namespace tuner
+		{
+			
+#if defined(SKEPU_PRECOMPILED) && defined(SKEPU_HYBRID)
+			
+			template<typename Skeleton, size_t... ResultIdx, size_t... ElwiseIdx, size_t... ContainerIdx, size_t... UniformIdx>
+			void hybrid_tune_impl(Skeleton& instance, const int numThreads, const size_t numDevices, const size_t min, const size_t max, const size_t steps, const size_t repeats,
+				std::index_sequence<ResultIdx...>,    std::index_sequence<ElwiseIdx...>,
+				std::index_sequence<ContainerIdx...>, std::index_sequence<UniformIdx...>)
+			{
+				std::cout << "Start hybrid tuning." << std::endl;
+				// Tuple with container for the output container (can be empty)
+				std::conditional_t<Skeleton::prefers_matrix,
+					typename add_container_layer<Matrix, typename Skeleton::ResultArg>::type,
+					typename add_container_layer<Vector, typename Skeleton::ResultArg>::type> resultArg;
+				
+				// Tuple with containers for the element-wise arguments (can be empty)
+				std::conditional_t<Skeleton::prefers_matrix,
+					typename add_container_layer<Matrix, typename Skeleton::ElwiseArgs>::type,
+					typename add_container_layer<Vector, typename Skeleton::ElwiseArgs>::type> elwiseArgs;
+				
+				// Tuple with containers for the random-access container arguments (can be different container types, can be empty)
+				typename container_args_tuple_transformer<typename Skeleton::ContainerArgs>::type containerArgs;
+				
+				// Tuple with uniform arguments (can be empty)
+				typename Skeleton::UniformArgs uniformArgs;
+				
+				ExecutionTimeModel* cpuModel = new ExecutionTimeModel();
+				ExecutionTimeModel* gpuModel = new ExecutionTimeModel();
+				
+				// Run tests for all input sizes
+				const size_t stepSize = (max - min) / (steps-1);
+				for (size_t i = min, prev_i = 0; i <= max; prev_i = i, i += stepSize)
+				{
+					std::cout << "Make measurement on size: " << i << std::endl;
+					
+					BackendSpec cpuSpec(skepu::Backend::Type::OpenMP);
+					cpuSpec.setCPUThreads(numThreads-1); // One will be used for GPU
+					instance.setBackend(cpuSpec);
+					
+					auto durationCPU = benchmark::basicBenchmark(
+						repeats, i,
+						[&] (size_t) {
+							instance(
+								std::get<ResultIdx>(resultArg)...,
+								std::get<ElwiseIdx>(elwiseArgs)...,
+								std::get<ContainerIdx>(containerArgs)...,
+								std::get<UniformIdx>(uniformArgs)...);
+						},
+						[&](benchmark::TimeSpan duration)
+						{
+							skepu::containerutils::updateHostAndInvalidateDevice(
+								std::get<ResultIdx>(resultArg)...,
+								std::get<ElwiseIdx>(elwiseArgs)...,
+								std::get<ContainerIdx>(containerArgs)...);
+						}
+					);
+					double timeCPU = (double) durationCPU.count();
+					cpuModel->addDataPoint(i, timeCPU);
+					std::cout << "    CPU time was: " << timeCPU << std::endl;
+					
+#ifdef SKEPU_HYBRID_USE_CUDA
+					BackendSpec gpuSpec(skepu::Backend::Type::CUDA);
+#else
+					BackendSpec gpuSpec(skepu::Backend::Type::OpenCL);
+#endif
+					gpuSpec.setDevices(numDevices);
+					instance.setBackend(gpuSpec);
+						
+					auto durationGPU = benchmark::basicBenchmark(
+						SKEPU_MEASURE_REPEATS, i,
+						[&] (size_t) {
+							instance(
+								std::get<ResultIdx>(resultArg)...,
+								std::get<ElwiseIdx>(elwiseArgs)...,
+								std::get<ContainerIdx>(containerArgs)...,
+								std::get<UniformIdx>(uniformArgs)...);
+						},
+						[&](benchmark::TimeSpan duration)
+						{
+							skepu::containerutils::updateHostAndInvalidateDevice(
+								std::get<ResultIdx>(resultArg)...,
+								std::get<ElwiseIdx>(elwiseArgs)...,
+								std::get<ContainerIdx>(containerArgs)...);
+						}
+					);
+					double timeGPU = (double) durationGPU.count();
+					gpuModel->addDataPoint(i, timeGPU);
+					std::cout << "    GPU time was: " << timeGPU << std::endl;
+				}
+				
+				cpuModel->fitModel();
+				gpuModel->fitModel();
+				
+				std::cout << "CPU model: " << cpuModel->getA() << "x + " << cpuModel->getB() << std::endl; 
+				std::cout << "GPU model: " << gpuModel->getA() << "x + " << gpuModel->getB() << std::endl; 
+				std::cout << "CPU R2 error: " << cpuModel->getR2Error() << std::endl;
+				std::cout << "GPU R2 error: " << gpuModel->getR2Error() << std::endl;
+				
+				// The plan which will be generated
+				BackendSpec bspec(skepu::Backend::Type::Hybrid);
+				bspec.setCPUThreads(numThreads);
+				bspec.setDevices(numDevices);
+				ExecPlan *plan = new ExecPlan(cpuModel, gpuModel);
+				plan->setCalibrated();
+				plan->add(0, SKEPU_HYBRID_ARG_SIZE_MAX, bspec);
+				
+				instance.setExecPlan(std::move(plan));
+			}
+			
+			
+			template<typename Skeleton>
+			void hybridTune(Skeleton& instance, size_t numThreads = SKEPU_HYBRID_TUNE_CPU_THREADS, size_t numDevices = 1, size_t minSize = SKEPU_HYBRID_ARG_SIZE_MIN, size_t maxSize = SKEPU_HYBRID_ARG_SIZE_MAX, size_t numSteps = SKEPU_HYBRID_ARG_NUM_STEPS)
+			{
+				hybrid_tune_impl(instance, numThreads, numDevices, minSize, maxSize, numSteps, SKEPU_HYBRID_MEASURE_REPEATS,
+					std::make_index_sequence<std::tuple_size<typename Skeleton::ResultArg>::value>{},
+					std::make_index_sequence<std::tuple_size<typename Skeleton::ElwiseArgs>::value>{},
+					std::make_index_sequence<std::tuple_size<typename Skeleton::ContainerArgs>::value>{},
+					std::make_index_sequence<std::tuple_size<typename Skeleton::UniformArgs>::value>{});
+			}
+			
+#else
+			
+			template<typename S>
+			void hybridTune([[maybe_unused]] S& instance, [[maybe_unused]] size_t numThreads = SKEPU_HYBRID_TUNE_CPU_THREADS, [[maybe_unused]] size_t numDevices = 1, [[maybe_unused]] size_t minSize = SKEPU_HYBRID_ARG_SIZE_MIN, [[maybe_unused]] size_t maxSize = SKEPU_HYBRID_ARG_SIZE_MAX)
+			{
+				// Do nothing
+			}
+			
+#endif
+		}
+	}
+}
