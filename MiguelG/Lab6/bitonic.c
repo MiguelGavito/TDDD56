@@ -25,7 +25,7 @@
 #include "milli.h"
 
 // Size of data!
-#define kDataLength 131072 
+#define kDataLength 131072
 #define MAXPRINTSIZE 16
 
 #define BITONIC_VERSION 3
