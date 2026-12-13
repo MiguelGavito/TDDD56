@@ -21,7 +21,7 @@ __kernel void find_max(__global unsigned int *data,
                     localData[lid + stride]);
 
         barrier(CLK_LOCAL_MEM_FENCE);
-    }
+    } 
 
     if (lid == 0)
         data[0] = localData[0];

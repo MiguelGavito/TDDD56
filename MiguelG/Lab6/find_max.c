@@ -26,7 +26,7 @@
 #include "milli.h"
 
 // Size of data!
-#define kDataLength 1024
+#define kDataLength 1024*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2
 #define MAXPRINTSIZE 16
 
 unsigned int *generateRandomData(unsigned int length)
@@ -50,7 +50,7 @@ unsigned int *generateRandomData(unsigned int length)
     data[i] = (unsigned int)(rand()%length);
     printf("generateRandomData done.\n\n");
   return data;
-}
+} 
 
 // ------------ GPU ------------
 
@@ -153,7 +153,7 @@ int find_max_gpu(unsigned int *data, unsigned int length)
 
 	// Get data
 	ciErrNum = clEnqueueReadBuffer(commandQueue, io_data, CL_TRUE, 0,
-	                               length * sizeof(unsigned int), data,
+	                               sizeof(unsigned int), data,
 	                               0, NULL, NULL);
 	printCLError(ciErrNum,11);
   

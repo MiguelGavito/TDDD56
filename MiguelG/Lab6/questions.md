@@ -1,7 +1,29 @@
 ## 1.
+Question: How is the communication between the host and the graphic card handled?
+we identify the graphic card id and context to run and hive information, as well as the thing is going to run. the important stev goes with creating buffer and reading that buffer
+each variable need to be send and have a specific space of memory to be, for example the function hello with 4 inputs, and we need before that define what things is readed from the gpu or creaed later or are going to be modified, we have 2 inputs, tthat as inputs are not going to be modified and we mark that with the flags READ ONLY, but we also have the flag USE HOST PTR because the inputs are arrays and an array is a ptr following the first elements of the array, but with output we have WRITE ONLY because that element is not going to be read in any moment bu we are going to write on it so the info que sent is mroe were we are going to write, and the last input is count, that one, is only a variable o value we are modify or using to get a count in the function, the size of the array and set a limit on which thread are going to have work, if a thread have a id over the count is not going to be needed
+
+
+Question: What function executes your kernel?
+clEnqueueNDRangeKernel, that one put the kernel on the queue and put the inputs for running
+
+Question: How does the kernel know what element to work on?
+when we defined, created buffers and send data , with clSetKernelArg we are saying to upload to kernel the arg input for example, so if i created another kernel with only one input i would need to reference that kernle and the input and the first kernle is going to be unaware of that
 
 ## 2.
+QUESTION: What timing did you get for your GPU reduction? Compare it to the CPU version.
+cpu 0.000001
+gpu 0.000942
 
+
+QUESTION: Try larger data size. On what size does the GPU version get faster, or at least comparable, to the CPU?
+
+on bigger number gets more close to the time
+cpu 0.031071
+gpu 0.065957
+
+QUESTION: How can you optimize this further? You should know at least one way.
+one posible optimization si to divide work in two kernels runs, firss one get partial maximum, earch workgroup make a part of the array and introduce the partialmax in a new array shared and the after that a second kernel make reduction again in this new array
 ## 3.
 
 QUESTION: Should each thread produce one output or two? Why?
