@@ -77,3 +77,16 @@ The instructions are :
 
 The data dependancy of the while loop in the median computation makes automatic vectorization and GPU warp less efficient. Some threads will finish their execution faster than others, leading to idle threads waiting.
 
+### Performance debugging with trace visualization
+
+#### Question 4.1
+
+Since operations are processed in parallel, the output cannot be put inside the input buffer, otherwise it may affect surroundings computations. Therefore it needs an output buffer, that becomes the input buffer for the next iteration after a sync.
+
+#### Question 4.2
+
+The problematic node is the only red node, taking more than 1ms to execute, the first call to countActiveCells on the CPU. The slow time may happen because the output data needs to be copied from GPU to CPU memory for the first time, taking a long time.
+
+#### Question 4.3
+
+This performance issue can be fixed by setting the run backend of the countActiveCells mapReduce to the GPU.
