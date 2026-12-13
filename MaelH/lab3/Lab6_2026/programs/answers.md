@@ -62,4 +62,18 @@ This is faster because it does less computations : let n = (2\*radius) the lengt
 
 ### Median filter
 
+#### Question 3.1
+
+Data parallel skeletons are a really good fit for the median filter. All outputs are processed independantly from other outputs, they depend just on the input window.
+
+#### Question 3.2
+
+In the following, we will analyze the implementation with pixels histogram.
+The instructions are :
+* Array and len initialization : data independant
+* Histogram construction : a little data dependant since array access time depends on the index
+* Median computation : highly data dependant because of the while loop
+* Output assignment : data independant
+
+The data dependancy of the while loop in the median computation makes automatic vectorization and GPU warp less efficient. Some threads will finish their execution faster than others, leading to idle threads waiting.
 
