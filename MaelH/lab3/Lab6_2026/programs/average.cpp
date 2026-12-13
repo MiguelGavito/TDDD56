@@ -65,7 +65,7 @@ Pixel gaussian_kernel(skepu::Region1D<Pixel> m, const skepu::Vec<float> stencil)
 	for (int x = -m.oi; x <= m.oi; ++x)
 	{
 		Pixel p = m(x);
-		float w = x + m.oi;
+		float w = stencil[x + m.oi];
 		r += p.r * w;
 		g += p.g * w;
 		b += p.b * w;
@@ -125,7 +125,7 @@ int main(int argc, char* argv[])
 			combined(outputMatrix, inputMatrix);
 		});
 	
-	//	WritePngFileMatrix(outputMatrix, outputFile + "-average.png");
+		WritePngFileMatrix(outputMatrix, outputFile + "-average.png");
 		std::cout << "Time for combined: " << (timeTaken.count() / 1e6) << " seconds.\n";
 	}
 	
@@ -146,7 +146,7 @@ int main(int argc, char* argv[])
 			separable(outputMatrix, tmpMatrix);
 		});
 		
-	//	WritePngFileMatrix(outputMatrix, outputFile + "-separable.png");
+		WritePngFileMatrix(outputMatrix, outputFile + "-separable.png");
 		std::cout << "Time for separable: " << (timeTaken.count() / 1e6) << " seconds.\n";
 	}
 	
@@ -170,7 +170,7 @@ int main(int argc, char* argv[])
 			gaussian(outputMatrix, tmpMatrix, stencil);
 		});
 	
-	//	WritePngFileMatrix(outputMatrix, outputFile + "-gaussian.png");
+		WritePngFileMatrix(outputMatrix, outputFile + "-gaussian.png");
 		std::cout << "Time for gaussian: " << (timeTaken.count() / 1e6) << " seconds.\n";
 	}
 	

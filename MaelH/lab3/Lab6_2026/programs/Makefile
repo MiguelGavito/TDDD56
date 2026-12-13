@@ -14,7 +14,7 @@ PROGS = addone dotproduct average median gameoflife
 RUN_BACKEND ?= OpenMP
 lookup.addone      = 100000 $(RUN_BACKEND)
 lookup.dotproduct  = 1000000000 $(RUN_BACKEND)
-lookup.average     = data/small.png output/average 3 $(RUN_BACKEND)
+lookup.average     = data/test.png output/average 16 $(RUN_BACKEND)
 lookup.median      = data/test.png output/median 16 $(RUN_BACKEND)
 lookup.gameoflife  = 100 100 10
 

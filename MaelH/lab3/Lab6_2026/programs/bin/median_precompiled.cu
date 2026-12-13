@@ -30,54 +30,126 @@
 		
 #line 19 "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp"
 
-
-
-Pixel median_kernel(skepu::Region2D<Pixel> image)
-{
-	// your code here
-	#define MAX_RADIUS 50
-	Pixel pixels[(MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)];
+/*
+// Filter with pixels histogram
+Pixel median_kernel(skepu::Region2D<Pixel> image) {
+	int rVal[256] = {0};
+	int gVal[256] = {0};
+	int bVal[256] = {0};
 	size_t lenx = image.oi * 2 + 1;
 	size_t leny = image.oj * 2 + 1;
-	// Sorting every rows by the sum of the pixels
-	for (int x = -image.oj; x <= image.oj; x++) {
-		// Insertion sort : in place, iterative, no need for additional function calls
-		// Adapted from Geeks for Geeks insertion sort algortihm
-		for (int y = -image.oi + 1; y <= image.oi; y++) {
-			size_t index = (x + image.oj) * lenx + y + image.oi;
-			pixels[index] = image(x, y);
-		}
-	}
-	// Now, every row are sorted so the median element of each row is in the middle column
-	// We can now sort the middle column to have the median in the middle of the matrix
-	for (int i = 1; i <= lenx * leny; i++) {
-		Pixel tmp;
-		Pixel basePixel = pixels[i];
-		int key = basePixel.r + basePixel.g + basePixel.b;
-		int j = i - 1;
-		Pixel curr = pixels[j];
-		int sumC = curr.r + curr.g + curr.b;
-		while (j >= 0 && sumC > key) {
-			// Swap pixels
-			pixels[j + 1] = pixels[j];
-			j = j - 1;
-		}
-		pixels[j + 1] = basePixel;
-	}
+	int r, g, b;
 	Pixel res;
-	size_t index = lenx * leny / 2;
-	res.r = pixels[index].r;
-	res.g = pixels[index].g;
-	res.b = pixels[index].b;
+
+	for (size_t c = 0; c < 3; c++) {
+		int count = 0;
+		int index = 0;
+
+		// Filling histograms
+		for (int x = -image.oj; x <= image.oj; x++) {
+			for (int y = -image.oi; y <= image.oi; y++) {
+				if (c == 0) {
+					rVal[image(x, y).r] = rVal[image(x, y).r] + 1;
+				} else if (c == 1) {
+					gVal[image(x, y).g] = gVal[image(x, y).g] + 1;
+				} else {
+					bVal[image(x, y).b] = bVal[image(x, y).b] + 1;
+				}
+			}
+		}
+		// Finding median
+		while (count < lenx * leny / 2) {
+			if (c == 0) {
+				count += rVal[index];
+			} else if (c == 1) {
+				count += gVal[index];
+			} else {
+				count += bVal[index];
+			}
+			index += 1;
+		}
+		// Median value will be index - 1 at the end of the loop
+		if (c == 0) {
+			res.r = index - 1;
+		} else if (c == 1) {
+			res.g = index - 1;
+		} else {
+			res.b = index - 1;
+		}
+	}
+	return res;
+}*/
+
+// Filter with insertion sort
+Pixel median_kernel(skepu::Region2D<Pixel> image) {
+	#define MAX_RADIUS 50
+	#define LEN (MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)
+	int rVal[LEN] = {0};
+	int gVal[LEN] = {0};
+	int bVal[LEN] = {0};
+	size_t lenx = image.oi * 2 + 1;
+	size_t leny = image.oj * 2 + 1;
+	int r, g, b;
+	Pixel res;
+
+	for (size_t c = 0; c < 3; c++) {
+		// Filling arrays
+		for (int x = -image.oj; x <= image.oj; x++) {
+			for (int y = -image.oi; y <= image.oi; y++) {
+				size_t index = (y + image.oi) * lenx + (x + image.oj);
+				if (c == 0) {
+					rVal[index] = image(x, y).r;
+				} else if (c == 1) {
+					gVal[index] = image(x, y).g;
+				} else {
+					bVal[index] = image(x, y).b;
+				}
+			}
+		}
+		for (int i = 1; i < lenx * leny; ++i) {
+			if (c == 0) {
+        			int key = rVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && rVal[j] > key) {
+            				rVal[j + 1] = rVal[j];
+            				j = j - 1;
+        			}
+       				rVal[j + 1] = key;
+			} else if (c == 1) {
+        			int key = gVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && gVal[j] > key) {
+            				gVal[j + 1] = gVal[j];
+            				j = j - 1;
+        			}
+       				gVal[j + 1] = key;
+			} else {
+        			int key = bVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && bVal[j] > key) {
+            				bVal[j + 1] = bVal[j];
+            				j = j - 1;
+        			}
+       				bVal[j + 1] = key;
+			} 
+    		}
+		// Median value will be index - 1 at the end of the loop
+		if (c == 0) {
+			res.r = rVal[lenx * leny / 2];
+		} else if (c == 1) {
+			res.g = gVal[lenx * leny / 2];
+		} else {
+			res.b = bVal[lenx * leny / 2];
+		}
+	}
 	return res;
 }
 
 
 
-
 struct skepu_userfunction_skepu_skel_0calculateMedian_median_kernel
 {
-static constexpr const char *definition = R"SKEPUDEF({"instance":{"file":"/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp","line":95,"end_line":95},"function":{"name":"median_kernel","kind":"function","file":"/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp","line":22,"end_line":60}})SKEPUDEF";
+static constexpr const char *definition = R"SKEPUDEF({"instance":{"file":"/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp","line":167,"end_line":167},"function":{"name":"median_kernel","kind":"function","file":"/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp","line":71,"end_line":133}})SKEPUDEF";
 constexpr static size_t totalArity = 1;
 constexpr static size_t outArity = 1;
 constexpr static bool indexed = 0;
@@ -104,41 +176,66 @@ constexpr static bool requiresDouble = 0;
 #define VARIANT_CUDA(block) block
 static inline SKEPU_ATTRIBUTE_FORCE_INLINE __device__ Pixel CU([[maybe_unused]] skepu::Region2D<Pixel> image)
 {
-	// your code here
 	#define MAX_RADIUS 50
-	Pixel pixels[(MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)];
+	#define LEN (MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)
+	int rVal[LEN] = {0};
+	int gVal[LEN] = {0};
+	int bVal[LEN] = {0};
 	size_t lenx = image.oi * 2 + 1;
 	size_t leny = image.oj * 2 + 1;
-	// Sorting every rows by the sum of the pixels
-	for (int x = -image.oj; x <= image.oj; x++) {
-		// Insertion sort : in place, iterative, no need for additional function calls
-		// Adapted from Geeks for Geeks insertion sort algortihm
-		for (int y = -image.oi + 1; y <= image.oi; y++) {
-			size_t index = (x + image.oj) * lenx + y + image.oi;
-			pixels[index] = image(x, y);
-		}
-	}
-	// Now, every row are sorted so the median element of each row is in the middle column
-	// We can now sort the middle column to have the median in the middle of the matrix
-	for (int i = 1; i <= lenx * leny; i++) {
-		Pixel tmp;
-		Pixel basePixel = pixels[i];
-		int key = basePixel.r + basePixel.g + basePixel.b;
-		int j = i - 1;
-		Pixel curr = pixels[j];
-		int sumC = curr.r + curr.g + curr.b;
-		while (j >= 0 && sumC > key) {
-			// Swap pixels
-			pixels[j + 1] = pixels[j];
-			j = j - 1;
-		}
-		pixels[j + 1] = basePixel;
-	}
+	int r, g, b;
 	Pixel res;
-	size_t index = lenx * leny / 2;
-	res.r = pixels[index].r;
-	res.g = pixels[index].g;
-	res.b = pixels[index].b;
+
+	for (size_t c = 0; c < 3; c++) {
+		// Filling arrays
+		for (int x = -image.oj; x <= image.oj; x++) {
+			for (int y = -image.oi; y <= image.oi; y++) {
+				size_t index = (y + image.oi) * lenx + (x + image.oj);
+				if (c == 0) {
+					rVal[index] = image(x, y).r;
+				} else if (c == 1) {
+					gVal[index] = image(x, y).g;
+				} else {
+					bVal[index] = image(x, y).b;
+				}
+			}
+		}
+		for (int i = 1; i < lenx * leny; ++i) {
+			if (c == 0) {
+        			int key = rVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && rVal[j] > key) {
+            				rVal[j + 1] = rVal[j];
+            				j = j - 1;
+        			}
+       				rVal[j + 1] = key;
+			} else if (c == 1) {
+        			int key = gVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && gVal[j] > key) {
+            				gVal[j + 1] = gVal[j];
+            				j = j - 1;
+        			}
+       				gVal[j + 1] = key;
+			} else {
+        			int key = bVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && bVal[j] > key) {
+            				bVal[j + 1] = bVal[j];
+            				j = j - 1;
+        			}
+       				bVal[j + 1] = key;
+			} 
+    		}
+		// Median value will be index - 1 at the end of the loop
+		if (c == 0) {
+			res.r = rVal[lenx * leny / 2];
+		} else if (c == 1) {
+			res.g = gVal[lenx * leny / 2];
+		} else {
+			res.b = bVal[lenx * leny / 2];
+		}
+	}
 	return res;
 }
 #undef SKEPU_USING_BACKEND_CUDA
@@ -152,41 +249,66 @@ static inline SKEPU_ATTRIBUTE_FORCE_INLINE __device__ Pixel CU([[maybe_unused]] 
 #define VARIANT_CUDA(block)
 static inline SKEPU_ATTRIBUTE_FORCE_INLINE Pixel OMP([[maybe_unused]] skepu::Region2D<Pixel> image)
 {
-	// your code here
 	#define MAX_RADIUS 50
-	Pixel pixels[(MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)];
+	#define LEN (MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)
+	int rVal[LEN] = {0};
+	int gVal[LEN] = {0};
+	int bVal[LEN] = {0};
 	size_t lenx = image.oi * 2 + 1;
 	size_t leny = image.oj * 2 + 1;
-	// Sorting every rows by the sum of the pixels
-	for (int x = -image.oj; x <= image.oj; x++) {
-		// Insertion sort : in place, iterative, no need for additional function calls
-		// Adapted from Geeks for Geeks insertion sort algortihm
-		for (int y = -image.oi + 1; y <= image.oi; y++) {
-			size_t index = (x + image.oj) * lenx + y + image.oi;
-			pixels[index] = image(x, y);
-		}
-	}
-	// Now, every row are sorted so the median element of each row is in the middle column
-	// We can now sort the middle column to have the median in the middle of the matrix
-	for (int i = 1; i <= lenx * leny; i++) {
-		Pixel tmp;
-		Pixel basePixel = pixels[i];
-		int key = basePixel.r + basePixel.g + basePixel.b;
-		int j = i - 1;
-		Pixel curr = pixels[j];
-		int sumC = curr.r + curr.g + curr.b;
-		while (j >= 0 && sumC > key) {
-			// Swap pixels
-			pixels[j + 1] = pixels[j];
-			j = j - 1;
-		}
-		pixels[j + 1] = basePixel;
-	}
+	int r, g, b;
 	Pixel res;
-	size_t index = lenx * leny / 2;
-	res.r = pixels[index].r;
-	res.g = pixels[index].g;
-	res.b = pixels[index].b;
+
+	for (size_t c = 0; c < 3; c++) {
+		// Filling arrays
+		for (int x = -image.oj; x <= image.oj; x++) {
+			for (int y = -image.oi; y <= image.oi; y++) {
+				size_t index = (y + image.oi) * lenx + (x + image.oj);
+				if (c == 0) {
+					rVal[index] = image(x, y).r;
+				} else if (c == 1) {
+					gVal[index] = image(x, y).g;
+				} else {
+					bVal[index] = image(x, y).b;
+				}
+			}
+		}
+		for (int i = 1; i < lenx * leny; ++i) {
+			if (c == 0) {
+        			int key = rVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && rVal[j] > key) {
+            				rVal[j + 1] = rVal[j];
+            				j = j - 1;
+        			}
+       				rVal[j + 1] = key;
+			} else if (c == 1) {
+        			int key = gVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && gVal[j] > key) {
+            				gVal[j + 1] = gVal[j];
+            				j = j - 1;
+        			}
+       				gVal[j + 1] = key;
+			} else {
+        			int key = bVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && bVal[j] > key) {
+            				bVal[j + 1] = bVal[j];
+            				j = j - 1;
+        			}
+       				bVal[j + 1] = key;
+			} 
+    		}
+		// Median value will be index - 1 at the end of the loop
+		if (c == 0) {
+			res.r = rVal[lenx * leny / 2];
+		} else if (c == 1) {
+			res.g = gVal[lenx * leny / 2];
+		} else {
+			res.b = bVal[lenx * leny / 2];
+		}
+	}
 	return res;
 }
 #undef SKEPU_USING_BACKEND_OMP
@@ -200,51 +322,76 @@ static inline SKEPU_ATTRIBUTE_FORCE_INLINE Pixel OMP([[maybe_unused]] skepu::Reg
 #define VARIANT_CUDA(block) block
 static inline SKEPU_ATTRIBUTE_FORCE_INLINE Pixel CPU([[maybe_unused]] skepu::Region2D<Pixel> image)
 {
-	// your code here
 	#define MAX_RADIUS 50
-	Pixel pixels[(MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)];
+	#define LEN (MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)
+	int rVal[LEN] = {0};
+	int gVal[LEN] = {0};
+	int bVal[LEN] = {0};
 	size_t lenx = image.oi * 2 + 1;
 	size_t leny = image.oj * 2 + 1;
-	// Sorting every rows by the sum of the pixels
-	for (int x = -image.oj; x <= image.oj; x++) {
-		// Insertion sort : in place, iterative, no need for additional function calls
-		// Adapted from Geeks for Geeks insertion sort algortihm
-		for (int y = -image.oi + 1; y <= image.oi; y++) {
-			size_t index = (x + image.oj) * lenx + y + image.oi;
-			pixels[index] = image(x, y);
-		}
-	}
-	// Now, every row are sorted so the median element of each row is in the middle column
-	// We can now sort the middle column to have the median in the middle of the matrix
-	for (int i = 1; i <= lenx * leny; i++) {
-		Pixel tmp;
-		Pixel basePixel = pixels[i];
-		int key = basePixel.r + basePixel.g + basePixel.b;
-		int j = i - 1;
-		Pixel curr = pixels[j];
-		int sumC = curr.r + curr.g + curr.b;
-		while (j >= 0 && sumC > key) {
-			// Swap pixels
-			pixels[j + 1] = pixels[j];
-			j = j - 1;
-		}
-		pixels[j + 1] = basePixel;
-	}
+	int r, g, b;
 	Pixel res;
-	size_t index = lenx * leny / 2;
-	res.r = pixels[index].r;
-	res.g = pixels[index].g;
-	res.b = pixels[index].b;
+
+	for (size_t c = 0; c < 3; c++) {
+		// Filling arrays
+		for (int x = -image.oj; x <= image.oj; x++) {
+			for (int y = -image.oi; y <= image.oi; y++) {
+				size_t index = (y + image.oi) * lenx + (x + image.oj);
+				if (c == 0) {
+					rVal[index] = image(x, y).r;
+				} else if (c == 1) {
+					gVal[index] = image(x, y).g;
+				} else {
+					bVal[index] = image(x, y).b;
+				}
+			}
+		}
+		for (int i = 1; i < lenx * leny; ++i) {
+			if (c == 0) {
+        			int key = rVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && rVal[j] > key) {
+            				rVal[j + 1] = rVal[j];
+            				j = j - 1;
+        			}
+       				rVal[j + 1] = key;
+			} else if (c == 1) {
+        			int key = gVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && gVal[j] > key) {
+            				gVal[j + 1] = gVal[j];
+            				j = j - 1;
+        			}
+       				gVal[j + 1] = key;
+			} else {
+        			int key = bVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && bVal[j] > key) {
+            				bVal[j + 1] = bVal[j];
+            				j = j - 1;
+        			}
+       				bVal[j + 1] = key;
+			} 
+    		}
+		// Median value will be index - 1 at the end of the loop
+		if (c == 0) {
+			res.r = rVal[lenx * leny / 2];
+		} else if (c == 1) {
+			res.g = gVal[lenx * leny / 2];
+		} else {
+			res.b = bVal[lenx * leny / 2];
+		}
+	}
 	return res;
 }
 #undef SKEPU_USING_BACKEND_CPU
 };
 
-#line 64 "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp"
+#line 136 "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp"
 #include "skepu_skel_0_median_precompiled_Overlap2DKernel_median_kernel.cu"
-#line 64 "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp"
+#line 136 "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp"
 #include "skepu_skel_0_median_precompiled_Overlap2DKernel_median_kernel_cl_source.inl"
-#line 64 "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp"
+#line 136 "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp"
 int main(int argc, char* argv[])
 {
 	if (argc < 5 || (argc > 5 && atoi(argv[5]) < 1))
@@ -268,8 +415,8 @@ int main(int argc, char* argv[])
 		ss << "-tiles" << tiles;
 	std::string outputFile = outputFileName + ss.str() + "-median.png";
 		
-	skepu::Matrix<Pixel> inputMatrix = ReadPngFileToMatrix(inputFileName, tiles); skepu::trace_label(inputMatrix, "inputMatrix", "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp", 87);
-	skepu::Matrix<Pixel> outputMatrix(inputMatrix.total_rows(), inputMatrix.total_cols()); skepu::trace_label(outputMatrix, "outputMatrix", "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp", 88);
+	skepu::Matrix<Pixel> inputMatrix = ReadPngFileToMatrix(inputFileName, tiles); skepu::trace_label(inputMatrix, "inputMatrix", "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp", 159);
+	skepu::Matrix<Pixel> outputMatrix(inputMatrix.total_rows(), inputMatrix.total_cols()); skepu::trace_label(outputMatrix, "outputMatrix", "/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp", 160);
 	
 	// For tracer/visualizer
 	inputMatrix.setLabel("inputMatrix");
@@ -282,7 +429,7 @@ int main(int argc, char* argv[])
 	
 	auto timeTaken = skepu::benchmark::measureMedian(3, [&]
 	{
-		(calculateMedian.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp", "7486651e09bedd0515cbd7b118d71f36fe2613d4e248acc712e27204989b0d60", 101) , calculateMedian(outputMatrix, inputMatrix));
+		(calculateMedian.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/median.cpp", "aea0bf2d843878afcfa6f848994e570ddfd1c6d9f847418861f400d4426b6617", 173) , calculateMedian(outputMatrix, inputMatrix));
 	});
 
 	WritePngFileMatrix(outputMatrix, outputFile);

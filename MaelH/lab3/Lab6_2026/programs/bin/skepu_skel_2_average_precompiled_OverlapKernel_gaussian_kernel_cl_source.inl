@@ -240,7 +240,7 @@ static Pixel gaussian_kernel(skepu_region1d_Pixel m, skepu_vec_proxy_float stenc
 	for (int x = -m.oi; x <= m.oi; ++x)
 	{
 		Pixel p = skepu_region_access_1d_Pixel(m,x);
-		float w = x + m.oi;
+		float w = stencil.data[x + m.oi];
 		r += p.r * w;
 		g += p.g * w;
 		b += p.b * w;

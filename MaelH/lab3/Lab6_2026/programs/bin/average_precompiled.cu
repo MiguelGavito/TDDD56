@@ -78,7 +78,7 @@ Pixel gaussian_kernel(skepu::Region1D<Pixel> m, const skepu::Vec<float> stencil)
 	for (int x = -m.oi; x <= m.oi; ++x)
 	{
 		Pixel p = m(x);
-		float w = x + m.oi;
+		float w = stencil[x + m.oi];
 		r += p.r * w;
 		g += p.g * w;
 		b += p.b * w;
@@ -350,7 +350,7 @@ static inline SKEPU_ATTRIBUTE_FORCE_INLINE __device__ Pixel CU([[maybe_unused]] 
 	for (int x = -m.oi; x <= m.oi; ++x)
 	{
 		Pixel p = m(x);
-		float w = x + m.oi;
+		float w = stencil.data[x + m.oi];
 		r += p.r * w;
 		g += p.g * w;
 		b += p.b * w;
@@ -380,7 +380,7 @@ static inline SKEPU_ATTRIBUTE_FORCE_INLINE Pixel OMP([[maybe_unused]] skepu::Reg
 	for (int x = -m.oi; x <= m.oi; ++x)
 	{
 		Pixel p = m(x);
-		float w = x + m.oi;
+		float w = stencil.data[x + m.oi];
 		r += p.r * w;
 		g += p.g * w;
 		b += p.b * w;
@@ -410,7 +410,7 @@ static inline SKEPU_ATTRIBUTE_FORCE_INLINE Pixel CPU([[maybe_unused]] skepu::Reg
 	for (int x = -m.oi; x <= m.oi; ++x)
 	{
 		Pixel p = m(x);
-		float w = x + m.oi;
+		float w = stencil.data[x + m.oi];
 		r += p.r * w;
 		g += p.g * w;
 		b += p.b * w;
@@ -471,10 +471,10 @@ int main(int argc, char* argv[])
 	
 		auto timeTaken = skepu::benchmark::measureMedian(7, [&]
 		{
-			(combined.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "6ffeaf7df5fbdba2cea98337660526d85ee2df0eb87aecc497de919b8e72894a", 125) , combined(outputMatrix, inputMatrix));
+			(combined.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "20b95378960f518a89848ea45a568320d9412ba3d061d252ed1994a6005605d6", 125) , combined(outputMatrix, inputMatrix));
 		});
 	
-	//	WritePngFileMatrix(outputMatrix, outputFile + "-average.png");
+		WritePngFileMatrix(outputMatrix, outputFile + "-average.png");
 		std::cout << "Time for combined: " << (timeTaken.count() / 1e6) << " seconds.\n";
 	}
 	
@@ -490,12 +490,12 @@ int main(int argc, char* argv[])
 		{
 			// your code here
 			separable.setOverlapMode(skepu::Overlap::RowWise);
-			(separable.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "6ffeaf7df5fbdba2cea98337660526d85ee2df0eb87aecc497de919b8e72894a", 144) , separable(tmpMatrix, inputMatrix));
+			(separable.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "20b95378960f518a89848ea45a568320d9412ba3d061d252ed1994a6005605d6", 144) , separable(tmpMatrix, inputMatrix));
 			separable.setOverlapMode(skepu::Overlap::ColWise);
-			(separable.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "6ffeaf7df5fbdba2cea98337660526d85ee2df0eb87aecc497de919b8e72894a", 146) , separable(outputMatrix, tmpMatrix));
+			(separable.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "20b95378960f518a89848ea45a568320d9412ba3d061d252ed1994a6005605d6", 146) , separable(outputMatrix, tmpMatrix));
 		});
 		
-	//	WritePngFileMatrix(outputMatrix, outputFile + "-separable.png");
+		WritePngFileMatrix(outputMatrix, outputFile + "-separable.png");
 		std::cout << "Time for separable: " << (timeTaken.count() / 1e6) << " seconds.\n";
 	}
 	
@@ -514,12 +514,12 @@ int main(int argc, char* argv[])
 		{
 			// your code here
 			gaussian.setOverlapMode(skepu::Overlap::RowWise);
-			(gaussian.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "6ffeaf7df5fbdba2cea98337660526d85ee2df0eb87aecc497de919b8e72894a", 168) , gaussian(tmpMatrix, inputMatrix, stencil));
+			(gaussian.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "20b95378960f518a89848ea45a568320d9412ba3d061d252ed1994a6005605d6", 168) , gaussian(tmpMatrix, inputMatrix, stencil));
 			gaussian.setOverlapMode(skepu::Overlap::ColWise);
-			(gaussian.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "6ffeaf7df5fbdba2cea98337660526d85ee2df0eb87aecc497de919b8e72894a", 170) , gaussian(outputMatrix, tmpMatrix, stencil));
+			(gaussian.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/average.cpp", "20b95378960f518a89848ea45a568320d9412ba3d061d252ed1994a6005605d6", 170) , gaussian(outputMatrix, tmpMatrix, stencil));
 		});
 	
-	//	WritePngFileMatrix(outputMatrix, outputFile + "-gaussian.png");
+		WritePngFileMatrix(outputMatrix, outputFile + "-gaussian.png");
 		std::cout << "Time for gaussian: " << (timeTaken.count() / 1e6) << " seconds.\n";
 	}
 	

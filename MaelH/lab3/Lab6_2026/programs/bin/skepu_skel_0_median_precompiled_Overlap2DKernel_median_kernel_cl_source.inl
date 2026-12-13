@@ -218,41 +218,66 @@ static Pixel skepu_region_access_2d_Pixel(skepu_region2d_Pixel r, int i, int j)
 { return r.data[i * r.stride + j]; }
 static Pixel median_kernel(skepu_region2d_Pixel image)
 {
-	// your code here
 	#define MAX_RADIUS 50
-	Pixel pixels[(MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)];
+	#define LEN (MAX_RADIUS * 2 + 1) * (MAX_RADIUS * 2 + 1)
+	int rVal[LEN] = {0};
+	int gVal[LEN] = {0};
+	int bVal[LEN] = {0};
 	size_t lenx = image.oi * 2 + 1;
 	size_t leny = image.oj * 2 + 1;
-	// Sorting every rows by the sum of the pixels
-	for (int x = -image.oj; x <= image.oj; x++) {
-		// Insertion sort : in place, iterative, no need for additional function calls
-		// Adapted from Geeks for Geeks insertion sort algortihm
-		for (int y = -image.oi + 1; y <= image.oi; y++) {
-			size_t index = (x + image.oj) * lenx + y + image.oi;
-			pixels[index] = skepu_region_access_2d_Pixel(image,x, y);
-		}
-	}
-	// Now, every row are sorted so the median element of each row is in the middle column
-	// We can now sort the middle column to have the median in the middle of the matrix
-	for (int i = 1; i <= lenx * leny; i++) {
-		Pixel tmp;
-		Pixel basePixel = pixels[i];
-		int key = basePixel.r + basePixel.g + basePixel.b;
-		int j = i - 1;
-		Pixel curr = pixels[j];
-		int sumC = curr.r + curr.g + curr.b;
-		while (j >= 0 && sumC > key) {
-			// Swap pixels
-			pixels[j + 1] = pixels[j];
-			j = j - 1;
-		}
-		pixels[j + 1] = basePixel;
-	}
+	int r, g, b;
 	Pixel res;
-	size_t index = lenx * leny / 2;
-	res.r = pixels[index].r;
-	res.g = pixels[index].g;
-	res.b = pixels[index].b;
+
+	for (size_t c = 0; c < 3; c++) {
+		// Filling arrays
+		for (int x = -image.oj; x <= image.oj; x++) {
+			for (int y = -image.oi; y <= image.oi; y++) {
+				size_t index = (y + image.oi) * lenx + (x + image.oj);
+				if (c == 0) {
+					rVal[index] = skepu_region_access_2d_Pixel(image,x, y).r;
+				} else if (c == 1) {
+					gVal[index] = skepu_region_access_2d_Pixel(image,x, y).g;
+				} else {
+					bVal[index] = skepu_region_access_2d_Pixel(image,x, y).b;
+				}
+			}
+		}
+		for (int i = 1; i < lenx * leny; ++i) {
+			if (c == 0) {
+        			int key = rVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && rVal[j] > key) {
+            				rVal[j + 1] = rVal[j];
+            				j = j - 1;
+        			}
+       				rVal[j + 1] = key;
+			} else if (c == 1) {
+        			int key = gVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && gVal[j] > key) {
+            				gVal[j + 1] = gVal[j];
+            				j = j - 1;
+        			}
+       				gVal[j + 1] = key;
+			} else {
+        			int key = bVal[i];
+        			int j = i - 1;
+       				while (j >= 0 && bVal[j] > key) {
+            				bVal[j + 1] = bVal[j];
+            				j = j - 1;
+        			}
+       				bVal[j + 1] = key;
+			} 
+    		}
+		// Median value will be index - 1 at the end of the loop
+		if (c == 0) {
+			res.r = rVal[lenx * leny / 2];
+		} else if (c == 1) {
+			res.g = gVal[lenx * leny / 2];
+		} else {
+			res.b = bVal[lenx * leny / 2];
+		}
+	}
 	return res;
 }
 
