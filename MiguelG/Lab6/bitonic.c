@@ -25,13 +25,16 @@
 #include "milli.h"
 
 // Size of data!
-#define kDataLength 1024 //131072 
+#define kDataLength 131072 
 #define MAXPRINTSIZE 16
 
-#define BITONIC_VERSION 2
+#define BITONIC_VERSION 3
 
-#define BITONIC_GPU_CPU_CONTROL 1
-#define BITONIC_GPU_CONTROL 2
+#define BITONIC_SINGLE 1
+#define BITONIC_WORKGROUP 2
+#define BITONIC_MULTI 3 
+
+#define BITONIC_VERSION BITONIC_MULTI
 
 unsigned int *generateRandomData(unsigned int length)
 {
@@ -61,24 +64,40 @@ unsigned int *generateRandomData(unsigned int length)
 // Kernel run conveniently packed. Edit as needed, i.e. with more parameters.
 // Only ONE array of data.
 // __kernel void sort(__global unsigned int *data, const unsigned int length)
-void runKernel(cl_kernel kernel, int threads, cl_mem data, unsigned int length)
+void runKernel(cl_kernel kernel, int threads, cl_mem data, unsigned int length, unsigned int k, unsigned int j)
 {
 	size_t localWorkSize, globalWorkSize;
 	cl_int ciErrNum = CL_SUCCESS;
 	
-	// Some reasonable number of blocks based on # of threads
-	// if (threads<512) localWorkSize  = threads;
-	// else            localWorkSize  = 512;
-	// 	globalWorkSize = threads;
-  localWorkSize = 1;
+  #if BITONIC_VERSION == BITONIC_SINGLE
+
   globalWorkSize = 1;
+  localWorkSize = 1;
+
+  #elif BITONIC_VERSION == BITONIC_WORKGROUP
+
+  globalWorkSize = length;
+  localWorkSize = length;
+
+  #elif BITONIC_VERSION == BITONIC_MULTI
+
+  globalWorkSize = length;
+  localWorkSize = 512;
+
+  #endif
 	
 	// set the args values
 	ciErrNum  = clSetKernelArg(kernel, 0, sizeof(cl_mem),  (void *) &data);
 	ciErrNum |= clSetKernelArg(kernel, 1, sizeof(cl_uint), (void *) &length);
-  // ciErrNum |= clSetKernelArg(kernel, 2, sizeof(unsigned int), (void *) &k);
-  // ciErrNum |= clSetKernelArg(kernel, 3, sizeof(unsigned int), (void *) &j);
-	printCLError(ciErrNum,8);
+  
+  #if BITONIC_VERSION == BITONIC_MULTI
+
+  ciErrNum |= clSetKernelArg(kernel, 2, sizeof(cl_uint), (void *) &k);
+  ciErrNum |= clSetKernelArg(kernel, 3, sizeof(cl_uint), (void *) &j);
+	
+  #endif
+
+  printCLError(ciErrNum,8);
 	
 	// Run kernel
 	cl_event event;
@@ -88,6 +107,7 @@ void runKernel(cl_kernel kernel, int threads, cl_mem data, unsigned int length)
 	// Synch
 	clWaitForEvents(1, &event);
 	printCLError(ciErrNum,10);
+
 }
 
 
@@ -104,20 +124,25 @@ int bitonic_gpu(unsigned int *data, unsigned int length)
 	printCLError(ciErrNum,7);
 
 	// ********** RUN THE KERNEL ************
-// #if BITONIC_VERSION == BITONIC_GPU_CPU_CONTROL
+#if BITONIC_VERSION == BITONIC_SINGLE
 
-//   for (unsigned int k = 2; k <= length; k *= 2)
-//   {
-//     for (unsigned int j = k >> 1; j > 0; j >>= 1)
-//     {
-//       runKernel(gpgpuSort, length, io_data, length, k , j);
-//     }
-//   }
-// #elif BITONIC_VERSION == BITONIC_GPU_CONTROL
+  runKernel(gpgpuSort, io_data, length, 0, 0);
 
-  runKernel(gpgpuSort,length,io_data,length);
+#elif BITONIC_VERSION == BITONIC_WORKGROUP
 
-// #endif
+  runKernel(gpgpuSort, io_data, length, 0, 0);
+
+#elif BITONIC_VERSION == BITONIC_MULTI
+
+  for (unsigned int k = 2; k <= length; k *= 2)
+  {
+    for (unsigned int j = k >> 1; j > 0; j >>= 1)
+    {
+      runKernel(gpgpuSort, length, io_data, length, k , j);
+    }
+  }
+#endif
+
 	// Get data
 	cl_event event;
 	ciErrNum = clEnqueueReadBuffer(commandQueue, io_data, CL_TRUE, 0, length * sizeof(unsigned int), data, 0, NULL, &event);
@@ -180,7 +205,24 @@ int main( int argc, char** argv)
     return 1;
   }
   // Load and compile the kernel
+
+#if BITONIC_VERSION == BITONIC_SINGLE
+
   gpgpuSort = compileKernel("bitonic_single.cl", "bitonic");
+
+#elif BITONIC_VERSION == BITONIC_WORKGROUP
+
+  gpgpuSort = compileKernel("bitonic_workgroup.cl", "bitonic");
+
+#elif BITONIC_VERSION == BITONIC_MULTI
+
+  gpgpuSort = compileKernel("bitonic_multi.cl", "bitonic");
+
+#else
+
+  #error "Invalid BITONIC_VERSION"
+
+#endif
 
   data_cpu = generateRandomData(length);
   data_gpu = (unsigned int *)malloc (length*sizeof(unsigned int));
