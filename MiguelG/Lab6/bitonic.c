@@ -67,9 +67,11 @@ void runKernel(cl_kernel kernel, int threads, cl_mem data, unsigned int length)
 	cl_int ciErrNum = CL_SUCCESS;
 	
 	// Some reasonable number of blocks based on # of threads
-	if (threads<512) localWorkSize  = threads;
-	else            localWorkSize  = 512;
-		globalWorkSize = threads;
+	// if (threads<512) localWorkSize  = threads;
+	// else            localWorkSize  = 512;
+	// 	globalWorkSize = threads;
+  localWorkSize = 1;
+  globalWorkSize = 1;
 	
 	// set the args values
 	ciErrNum  = clSetKernelArg(kernel, 0, sizeof(cl_mem),  (void *) &data);
@@ -178,7 +180,7 @@ int main( int argc, char** argv)
     return 1;
   }
   // Load and compile the kernel
-  gpgpuSort = compileKernel("bitonic.cl", "bitonic");
+  gpgpuSort = compileKernel("bitonic_single.cl", "bitonic");
 
   data_cpu = generateRandomData(length);
   data_gpu = (unsigned int *)malloc (length*sizeof(unsigned int));
