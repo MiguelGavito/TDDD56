@@ -26,7 +26,7 @@
 #include "milli.h"
 
 // Size of data!
-#define kDataLength 1024*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2
+#define kDataLength 1024*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2
 #define MAXPRINTSIZE 16
 
 unsigned int *generateRandomData(unsigned int length)

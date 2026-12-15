@@ -25,7 +25,7 @@
 #include "milli.h"
 
 // Size of data!
-#define kDataLength 131072
+#define kDataLength 1 << 15
 #define MAXPRINTSIZE 16
 
 #define BITONIC_VERSION 3
@@ -34,7 +34,6 @@
 #define BITONIC_WORKGROUP 2
 #define BITONIC_MULTI 3 
 
-#define BITONIC_VERSION BITONIC_MULTI
 
 unsigned int *generateRandomData(unsigned int length)
 {
@@ -126,11 +125,11 @@ int bitonic_gpu(unsigned int *data, unsigned int length)
 	// ********** RUN THE KERNEL ************
 #if BITONIC_VERSION == BITONIC_SINGLE
 
-  runKernel(gpgpuSort, io_data, length, 0, 0);
+  runKernel(gpgpuSort, length, io_data, length, 0, 0);
 
 #elif BITONIC_VERSION == BITONIC_WORKGROUP
 
-  runKernel(gpgpuSort, io_data, length, 0, 0);
+  runKernel(gpgpuSort, length, io_data, length, 0, 0);
 
 #elif BITONIC_VERSION == BITONIC_MULTI
 
