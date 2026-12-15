@@ -17,7 +17,7 @@
 
 #include "support.h"
 
-/*
+
 // Filter with pixels histogram
 Pixel median_kernel(skepu::Region2D<Pixel> image) {
 	int rVal[256] = {0};
@@ -45,7 +45,7 @@ Pixel median_kernel(skepu::Region2D<Pixel> image) {
 			}
 		}
 		// Finding median
-		while (count < lenx * leny / 2) {
+		while (count <= lenx * leny / 2) {
 			if (c == 0) {
 				count += rVal[index];
 			} else if (c == 1) {
@@ -65,8 +65,9 @@ Pixel median_kernel(skepu::Region2D<Pixel> image) {
 		}
 	}
 	return res;
-}*/
+}
 
+/*
 // Filter with insertion sort
 Pixel median_kernel(skepu::Region2D<Pixel> image) {
 	#define MAX_RADIUS 50
@@ -131,6 +132,7 @@ Pixel median_kernel(skepu::Region2D<Pixel> image) {
 	}
 	return res;
 }
+	*/
 
 
 int main(int argc, char* argv[])

@@ -8,6 +8,7 @@ Maël Houpline
 
 SkePU has a fused MapReduce in order to manage memory more efficiently than what is possible with seperated Map and Reduce.
 For instance, it probably makes possible ping pong memory or other specific implementations (reuse of shared memory etc).
+And no need to copy output to the CPU memory etc.
 
 #### Question 1.2
 
@@ -58,7 +59,7 @@ Using median eliminates outlier values so we have a more realistic result. As se
 
 Separable averaging filter : time divided by 3 compared to unified averaging filter.
 Similar execution times for separable gaussian filter.
-This is faster because it does less computations : let n = (2\*radius) the length of the filtering box, unified filtering does n\*\*2 computations while separable does 2\*n computations.
+This is faster because it does less computations : let n = (2\*radius+1) the length of the filtering box, unified filtering does n\*\*2 computations while separable does 2\*n computations.
 
 ### Median filter
 

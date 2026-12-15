@@ -718,7 +718,7 @@ int main(int argc, char *argv[])
 	
 	// Skeleton instance for counting the number of active cells
 	skepu::backend::MapReduce<1, skepu_userfunction_skepu_skel_2countActiveCells_char_to_int, skepu_userfunction_skepu_skel_2countActiveCells_counter, decltype(&skepu_skel_2_gameoflife_precompiled_MapReduceKernel_char_to_int_counter), decltype(&skepu_skel_2_gameoflife_precompiled_MapReduceKernel_char_to_int_counter_ReduceOnly), bool, CLWrapperClass_skepu_skel_2_gameoflife_precompiled_MapReduceKernel_char_to_int_counter_arity_1uid_0> countActiveCells("countActiveCells", skepu_skel_2_gameoflife_precompiled_MapReduceKernel_char_to_int_counter, skepu_skel_2_gameoflife_precompiled_MapReduceKernel_char_to_int_counter_ReduceOnly, false);
-	countActiveCells.setBackend(cpuSpec); // Reductions are fast on the CPU!
+	countActiveCells.setBackend(gpuSpec); // Reductions are fast on the CPU!
 	
 	// Skeleton instance for copying a population to the other buffer
 	skepu::backend::Map<1, skepu_userfunction_skepu_skel_3copyDomain_copy_cell, decltype(&skepu_skel_3_gameoflife_precompiled_MapKernel_copy_cell), CLWrapperClass_skepu_skel_3_gameoflife_precompiled_MapKernel_copy_cell_arity_1> copyDomain("copyDomain", skepu_skel_3_gameoflife_precompiled_MapKernel_copy_cell);
@@ -751,10 +751,10 @@ int main(int argc, char *argv[])
 			updateRules(1, 3) = true;
 		}, skepu::write(updateRules));
 		
-		(update.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/gameoflife.cpp", "c7b051f63c7200988b8c0466816c3a2e4560af0dbf52bd012a3ccb0a0036d50d", 92) , update(domainB, domainA, updateRules));
-		(copyDomain.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/gameoflife.cpp", "c7b051f63c7200988b8c0466816c3a2e4560af0dbf52bd012a3ccb0a0036d50d", 93) , copyDomain(domainA, domainB));
+		(update.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/gameoflife.cpp", "87d9a513a60d0b2562889f15c4b2d718db2d9bab3c8fa20397e3cc76ae7d5577", 92) , update(domainB, domainA, updateRules));
+		(copyDomain.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/gameoflife.cpp", "87d9a513a60d0b2562889f15c4b2d718db2d9bab3c8fa20397e3cc76ae7d5577", 93) , copyDomain(domainA, domainB));
 		
-		actives = (countActiveCells.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/gameoflife.cpp", "c7b051f63c7200988b8c0466816c3a2e4560af0dbf52bd012a3ccb0a0036d50d", 95) , countActiveCells(domainA));
+		actives = (countActiveCells.setSourceLoc("/home/maeho187/Documents/TDDD56/TDDD56/MaelH/lab3/Lab6_2026/programs/gameoflife.cpp", "87d9a513a60d0b2562889f15c4b2d718db2d9bab3c8fa20397e3cc76ae7d5577", 95) , countActiveCells(domainA));
 		skepu::io::cout << "Active cells after iteration " << (i+1) << " = " << actives << "\n";
 		
 		SKEPU_TRACE_SNAPSHOT(domainA); // make TRACE=1 TRACE_SNAPSHOTS=1

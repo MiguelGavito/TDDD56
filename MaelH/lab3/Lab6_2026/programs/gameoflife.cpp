@@ -56,7 +56,7 @@ int main(int argc, char *argv[])
 	
 	// Skeleton instance for counting the number of active cells
 	auto countActiveCells = skepu::MapReduce(char_to_int, counter);
-	countActiveCells.setBackend(cpuSpec); // Reductions are fast on the CPU!
+	countActiveCells.setBackend(gpuSpec); // Reductions are fast on the CPU!
 	
 	// Skeleton instance for copying a population to the other buffer
 	auto copyDomain = skepu::Map(copy_cell);
