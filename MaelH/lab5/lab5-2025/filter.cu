@@ -115,84 +115,80 @@ __global__ void filter(
 }
 
 __global__ void filterShared(
-	unsigned char *image,
-	unsigned char *out,
-	const unsigned int imagesizex,
-	const unsigned int imagesizey,
-	const int kernelsizex,
-	const int kernelsizey
+    unsigned char *image,
+    unsigned char *out,
+    const unsigned int imagesizex,
+    const unsigned int imagesizey,
+    const int kernelsizex,
+    const int kernelsizey
 )
 {
-	// map from blockIdx to pixel position
-	int x = blockIdx.x * blockDim.x + threadIdx.x;
-	int y = blockIdx.y * blockDim.y + threadIdx.y;
+    int x = blockIdx.x * blockDim.x + threadIdx.x;
+    int y = blockIdx.y * blockDim.y + threadIdx.y;
 
-	int tileWidth = blockDim.x + 2 * kernelsizex;
-	int tileHeight = blockDim.y + 2 * kernelsizey;
+    int tileWidth = blockDim.x + 2 * kernelsizex;
+    int tileHeight = blockDim.y + 2 * kernelsizey;
 
-	extern __shared__ unsigned char tile[];
+    extern __shared__ unsigned char tile[];
 
-	int sumx = 0, sumy = 0, sumz = 0;
-	int divby = (2 * kernelsizex + 1) * (2 * kernelsizey + 1); // Works for box filters only!
+    int numThreads = blockDim.x * blockDim.y;
+    int tid = threadIdx.y * blockDim.x + threadIdx.x;
 
-	int numThreads = blockDim.x * blockDim.y;
-	// Load the corner pixels into shared memory
-	for (int dy = -kernelsizey; dy <= kernelsizey; dy += 2 * kernelsizey) {
-		for (int dx = -kernelsizex; dx <= kernelsizex; dx += 2 * kernelsizex) {
-			int tileX = threadIdx.x + dx + kernelsizex;
-			int tileY = threadIdx.y + dy + kernelsizey;
+    int tilePixels = tileWidth * tileHeight;
 
-			if (tileX < 0 || tileX >= tileWidth || tileY < 0 || tileY >= tileHeight)
-				continue;
+    // Cooperatively load the entire tile
+    for (int i = tid; i < tilePixels; i += numThreads) {
+        int tileX = i % tileWidth;
+        int tileY = i / tileWidth;
 
-			int globalX = x + dx;
-			int globalY = y + dy;
+        int globalX = blockIdx.x * blockDim.x
+                    + tileX - kernelsizex;
+        int globalY = blockIdx.y * blockDim.y
+                    + tileY - kernelsizey;
 
-			if (globalX < 0 || globalX >= imagesizex || globalY < 0 || globalY >= imagesizey)
-				continue;
+        // Clamp image boundaries
+        globalX = min(max(globalX, 0), (int)imagesizex - 1);
+        globalY = min(max(globalY, 0), (int)imagesizey - 1);
 
-			int srcIdx = (globalY * imagesizex + globalX) * 3;
-			int dstIdx = (tileY * tileWidth + tileX) * 3;
+        int srcIdx = (globalY * imagesizex + globalX) * 3;
+        int dstIdx = (tileY * tileWidth + tileX) * 3;
 
-			memcpy(tile + dstIdx, image + srcIdx, 3 * sizeof(unsigned char));
-		}
-	}
+        tile[dstIdx + 0] = image[srcIdx + 0];
+        tile[dstIdx + 1] = image[srcIdx + 1];
+        tile[dstIdx + 2] = image[srcIdx + 2];
+    }
 
-	__syncthreads();
-	if (x < imagesizex && y < imagesizey) // If inside image
-	{	
-		int localX = threadIdx.x + kernelsizex;
-		int localY = threadIdx.y + kernelsizey;
-		int div = 0;
+    __syncthreads();
 
-		for (int dy = -kernelsizey; dy <= kernelsizey; dy++)
-		{
-			int globalY = y + dy;
-			if (globalY < 0 || globalY >= imagesizey)
-				continue;
-			for (int dx = -kernelsizex; dx <= kernelsizex; dx++)
-			{
-				int globalX = x + dx;
-				if (globalX < 0 || globalX >= imagesizex)
-					continue;
-				int tileX = localX + dx;
-				int tileY = localY + dy;
+    if (x < imagesizex && y < imagesizey) {
 
-				int index = (tileY * tileWidth + tileX) * 3;
+        int localX = threadIdx.x + kernelsizex;
+        int localY = threadIdx.y + kernelsizey;
 
-				sumx += tile[index + 0];
-				sumy += tile[index + 1];
-				sumz += tile[index + 2];
-				div++;
-			}
-		}
-		out[(y * imagesizex + x) * 3 + 0] = sumx / div;
-		out[(y * imagesizex + x) * 3 + 1] = sumy / div;
-		out[(y * imagesizex + x) * 3 + 2] = sumz / div;
+        int sumx = 0, sumy = 0, sumz = 0;
 
-	}
+        int divby = (2 * kernelsizex + 1)
+                  * (2 * kernelsizey + 1);
+
+        for (int dy = -kernelsizey; dy <= kernelsizey; dy++) {
+            for (int dx = -kernelsizex; dx <= kernelsizex; dx++) {
+
+                int tileX = localX + dx;
+                int tileY = localY + dy;
+
+                int index = (tileY * tileWidth + tileX) * 3;
+
+                sumx += tile[index + 0];
+                sumy += tile[index + 1];
+                sumz += tile[index + 2];
+            }
+        }
+
+        out[(y * imagesizex + x) * 3 + 0] = sumx / divby;
+        out[(y * imagesizex + x) * 3 + 1] = sumy / divby;
+        out[(y * imagesizex + x) * 3 + 2] = sumz / divby;
+    }
 }
-
 
 __global__ void filterGaussian(
 	unsigned char *image, 
