@@ -277,7 +277,7 @@ __global__ void filterMedian(
 
 // Global variables for image data
 
-unsigned char *image, *pixels, *dev_bitmap, *dev_input;
+unsigned char *image, *pixels, *dev_bitmap, *dev_input, *dev_temp; // Image data
 unsigned int imagesizey, imagesizex; // Image size
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -299,6 +299,7 @@ void computeImages(int kernelsizex, int kernelsizey)
 
 	pixels = (unsigned char *) malloc(imagesizex*imagesizey*3);
 	cudaMalloc( (void**)&dev_input, imagesizex*imagesizey*3);
+	cudaMalloc( (void**)&dev_temp, imagesizex*imagesizey*3);
 	cudaMemcpy( dev_input, image, imagesizey*imagesizex*3, cudaMemcpyHostToDevice );
 	cudaMalloc( (void**)&dev_bitmap, imagesizex*imagesizey*3);
 	dim3 dimBlock(BLOCKSIZE, BLOCKSIZE);
@@ -340,7 +341,7 @@ void computeImages(int kernelsizex, int kernelsizey)
 	cudaMemcpy(dev_weights, weights, weightsSize * sizeof(unsigned int), cudaMemcpyHostToDevice);
 	filterGaussian<<<grid,dimBlock>>>(
 		dev_input, 
-		dev_bitmap, 
+		dev_temp, 
 		imagesizex, 
 		imagesizey, 
 		kernelsizex, 
@@ -348,7 +349,7 @@ void computeImages(int kernelsizex, int kernelsizey)
 		dev_weights
 	); // Gaussian filter
 	filterGaussian<<<grid,dimBlock>>>(
-		dev_input, 
+		dev_temp, 
 		dev_bitmap, 
 		imagesizex, 
 		imagesizey, 
@@ -361,14 +362,14 @@ void computeImages(int kernelsizex, int kernelsizey)
 #elif USE_SEPARABLE
 	filter<<<grid,dimBlock/*,sharedBytes*/>>>(
 		dev_input, 
-		dev_bitmap, 
+		dev_temp, 
 		imagesizex, 
 		imagesizey, 
 		0, 
 		kernelsizey
 	); 
 	filter<<<grid,dimBlock/*,sharedBytes*/>>>(
-		dev_input, 
+		dev_temp, 
 		dev_bitmap, 
 		imagesizex, 
 		imagesizey, 
@@ -390,7 +391,7 @@ void computeImages(int kernelsizex, int kernelsizey)
 	); // Shared memory version
 #else
 	filter<<<grid,dimBlock>>>(
-		dev_input, 
+		dev_temp, 
 		dev_bitmap, 
 		imagesizex, 
 		imagesizey, 
