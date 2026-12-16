@@ -23,7 +23,9 @@ cpu 0.031071
 gpu 0.065957
 
 QUESTION: How can you optimize this further? You should know at least one way.
-one posible optimization si to divide work in two kernels runs, firss one get partial maximum, earch workgroup make a part of the array and introduce the partialmax in a new array shared and the after that a second kernel make reduction again in this new array
+one posible optimization si to divide work in two kernels runs, firss one get partial maximum, earch workgroup make a part of the array and introduce the partialmax in a new array shared and the after that a second kernel make reduction again in this new array.
+For big imput, start the reduction on GPU then when the input is smaller call it on the CPU.
+
 ## 3.
 
 QUESTION: Should each thread produce one output or two? Why?

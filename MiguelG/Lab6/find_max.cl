@@ -1,3 +1,4 @@
+/*
 __kernel void find_max(__global unsigned int *data,
                        const unsigned int length,
                        __local unsigned int *localData)
@@ -25,4 +26,14 @@ __kernel void find_max(__global unsigned int *data,
 
     if (lid == 0)
         data[0] = localData[0];
+}*/
+
+__kernel void find_max(__global unsigned int *data,
+                       const unsigned int length)
+{
+    size_t id = get_global_id(0) * 2;
+
+    if (id < length) {
+        data[get_global_id(0)] = max(data[id], data[id + 1]);
+    }
 }

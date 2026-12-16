@@ -26,7 +26,7 @@
 #include "milli.h"
 
 // Size of data!
-#define kDataLength 1024*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2
+#define kDataLength 4096
 #define MAXPRINTSIZE 16
 
 unsigned int *generateRandomData(unsigned int length)
@@ -55,46 +55,13 @@ unsigned int *generateRandomData(unsigned int length)
 // ------------ GPU ------------
 
 // One workgroup scans the full input, then reduces its per-work-item maxima.
-cl_int runKernel(cl_kernel kernel, cl_mem data, unsigned int length)
+cl_int runKernel(cl_kernel kernel, int threads, cl_mem data, unsigned int length)
 {
-	if (length == 0)
-		return CL_INVALID_VALUE;
+	size_t localWorkSize, globalWorkSize;
+	cl_int ciErrNum;
 
-	cl_device_id device;
-	size_t kernelMaxWorkGroupSize;
-	cl_int ciErrNum = clGetCommandQueueInfo(commandQueue, CL_QUEUE_DEVICE,
-	                                        sizeof(device), &device, NULL);
-	if (ciErrNum != CL_SUCCESS)
-	{
-		fprintf(stderr, "clGetCommandQueueInfo failed (%d)\n", ciErrNum);
-		return ciErrNum;
-	}
-
-	ciErrNum = clGetKernelWorkGroupInfo(kernel, device,
-	                                    CL_KERNEL_WORK_GROUP_SIZE,
-	                                    sizeof(kernelMaxWorkGroupSize),
-	                                    &kernelMaxWorkGroupSize, NULL);
-	if (ciErrNum != CL_SUCCESS)
-	{
-		fprintf(stderr, "clGetKernelWorkGroupInfo failed (%d)\n", ciErrNum);
-		return ciErrNum;
-	}
-
-	size_t maxLocalWorkSize = (size_t)gMaxThreadsPerWG;
-	if (maxLocalWorkSize > 512)
-		maxLocalWorkSize = 512;
-	if (maxLocalWorkSize > kernelMaxWorkGroupSize)
-		maxLocalWorkSize = kernelMaxWorkGroupSize;
-	if (maxLocalWorkSize > length)
-		maxLocalWorkSize = length;
-	if (maxLocalWorkSize == 0)
-		return CL_INVALID_WORK_GROUP_SIZE;
-
-	// The reduction tree in the kernel requires a power-of-two workgroup size.
-	size_t localWorkSize = 1;
-	while (localWorkSize <= maxLocalWorkSize / 2)
-		localWorkSize *= 2;
-	size_t globalWorkSize = localWorkSize;
+	localWorkSize = threads > 512? 512 : threads;
+	globalWorkSize = threads;
 
 	ciErrNum = clSetKernelArg(kernel, 0, sizeof(cl_mem), &data);
 	if (ciErrNum != CL_SUCCESS)
@@ -110,18 +77,19 @@ cl_int runKernel(cl_kernel kernel, cl_mem data, unsigned int length)
 		return ciErrNum;
 	}
 
-	ciErrNum = clSetKernelArg(kernel, 2,
-	                          localWorkSize * sizeof(unsigned int), NULL);
 	if (ciErrNum != CL_SUCCESS)
 	{
 		printCLError(ciErrNum, 8);
 		return ciErrNum;
 	}
 
+	// Run kernel
+	cl_event event;
 	ciErrNum = clEnqueueNDRangeKernel(commandQueue, kernel, 1, NULL,
 	                                  &globalWorkSize, &localWorkSize,
-	                                  0, NULL, NULL);
+	                                  0, NULL, &event);
 	printCLError(ciErrNum, 9);
+	clWaitForEvents(1, &event);
 	return ciErrNum;
 }
 
@@ -144,7 +112,10 @@ int find_max_gpu(unsigned int *data, unsigned int length)
 		return ciErrNum;
 
 	// ********** RUN THE KERNEL ************
-	ciErrNum = runKernel(gpgpuReduction, io_data, length);
+	while (length > 0) {
+		ciErrNum = runKernel(gpgpuReduction, length, io_data, length);
+		length /= 2;
+	}
 	if (ciErrNum != CL_SUCCESS)
 	{
 		clReleaseMemObject(io_data);
