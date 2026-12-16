@@ -18,6 +18,14 @@ QUESTION: If we would like to increase the block size, about how big blocks woul
 you can do a bigger one but with a biggest blocks there is more repeat infromation between blocks , 32 x 32 works but is not safe to asume more fast than 16 x 16
 
 QUESTION: How much speedup did you get over the naive version? For what filter size?
+
+Filter size 11x11
+No real speedup, probably because the image is pretty little.
+On image1.ppm :
+CPU : 2.4ms
+GPU : 2.9ms
+
+
 in many cases i didnt find any speedup but with a bigger filter there were more differences.
 
 QUESTION: Did you use coalescing to improve performance, or some other improvement? What did you do?

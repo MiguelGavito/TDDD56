@@ -137,8 +137,8 @@ __global__ void filterShared(
 
 	int numThreads = blockDim.x * blockDim.y;
 	// Load the corner pixels into shared memory
-	for (int dx = -kernelsizex; dx <= kernelsizex; dx += 2 * kernelsizex) {
-		for (int dy = -kernelsizey; dy <= kernelsizey; dy += 2 * kernelsizey) {
+	for (int dy = -kernelsizey; dy <= kernelsizey; dy += 2 * kernelsizey) {
+		for (int dx = -kernelsizex; dx <= kernelsizex; dx += 2 * kernelsizex) {
 			int tileX = threadIdx.x + dx + kernelsizex;
 			int tileY = threadIdx.y + dy + kernelsizey;
 
@@ -237,90 +237,6 @@ __global__ void filterGaussian(
 	out[(y*imagesizex+x)*3+2] = sumz/divby;
 	}
 }
-
-/*
-__global__ void filterMedian(
-	unsigned char *image,unsigned char *out,
-	const unsigned int imagesizex,const unsigned int imagesizey,
-	const int kernelsizex,const int kernelsizey
-)
-{
-	int x = blockIdx.x * blockDim.x + threadIdx.x;
-    int y = blockIdx.y * blockDim.y + threadIdx.y;
-
-    int tileHeight = blockDim.y + 2 * kernelsizey;
-
-    extern __shared__ unsigned char tileHorizontal[];
-
-    int tid = threadIdx.y * blockDim.x + threadIdx.x;
-    int numThreads = blockDim.x * blockDim.y;
-
-    int width = 2 * kernelsizex + 1;
-
-    // PASS 1: Calculate horizontal medians.
-    // Include halo rows for the vertical pass.
-
-    for (int i = tid; i < blockDim.x * tileHeight; i += numThreads)
-    {
-        int localX = i % blockDim.x;
-        int localY = i / blockDim.x;
-
-        int globalX = blockIdx.x * blockDim.x + localX;
-        int globalY = blockIdx.y * blockDim.y
-                      + localY - kernelsizey;
-
-        globalY = min(max(globalY, 0), (int)imagesizey - 1);
-
-        for (int c = 0; c < 3; c++)
-        {
-            unsigned char values[2 * maxKernelSizeX + 1];
-
-            for (int dx = -kernelsizex;
-                 dx <= kernelsizex; dx++)
-            {
-                int xx = min(max(globalX + dx, 0), (int)imagesizex - 1);
-
-                values[dx + kernelsizex] =
-                    image[(globalY * imagesizex + xx) * 3 + c];
-            }
-
-            insertionSort(values, width);
-
-            int index = (localY * blockDim.x + localX) * 3 + c;
-
-            tileHorizontal[index] = values[kernelsizex];
-        }
-    }
-
-    // Make sure all horizontal medians are ready.
-    __syncthreads();
-
-    // PASS 2: Calculate vertical median.
-    if (x < imagesizex && y < imagesizey)
-    {
-        int localY = threadIdx.y + kernelsizey;
-
-        for (int c = 0; c < 3; c++)
-        {
-            unsigned char values[2 * maxKernelSizeY + 1];
-
-            for (int dy = -kernelsizey;
-                 dy <= kernelsizey; dy++)
-            {
-                int index =
-                    ((localY + dy) * blockDim.x + threadIdx.x) * 3 + c;
-
-                values[dy + kernelsizey] = tileHorizontal[index];
-            }
-
-			// quickSelect(values, 0, 2 * kernelsizey, kernelsizey);
-            insertionSort(values, 2 * kernelsizey + 1);
-
-            out[(y * imagesizex + x) * 3 + c] =
-                values[kernelsizey];
-        }
-    }
-}*/
 
 __global__ void filterMedian(
 	unsigned char *image,unsigned char *out,
@@ -547,7 +463,7 @@ int main( int argc, char** argv)
 
 	ResetMilli();
 
-	computeImages(5,5);
+	computeImages(9,9);
 
 // You can save the result to a file like this:
 //	writeppm("out.ppm", imagesizey, imagesizex, pixels);
