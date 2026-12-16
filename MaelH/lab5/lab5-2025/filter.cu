@@ -163,8 +163,13 @@ __global__ void filterShared(
 		int localY = threadIdx.y + kernelsizey;
 
 		for (int dy = -kernelsizey; dy <= kernelsizey; dy++)
+		{
+			int globalY = y + dy;
+			if (globalY < 0 || globalY >= imagesizey) continue; // Skip out-of-bounds rows
 			for (int dx = -kernelsizex; dx <= kernelsizex; dx++)
 			{
+				int globalX = x + dx;
+				if (globalX < 0 || globalX >= imagesizex) continue; //
 				int tileX = localX + dx;
 				int tileY = localY + dy;
 
@@ -174,7 +179,7 @@ __global__ void filterShared(
 				sumy += tile[index + 1];
 				sumz += tile[index + 2];
 			}
-
+		}
 
 		out[(y * imagesizex + x) * 3 + 0] = sumx / divby;
 		out[(y * imagesizex + x) * 3 + 1] = sumy / divby;
