@@ -1,0 +1,866 @@
+/*! \file mapoverlap_1d_cu.inl
+ *  \brief Contains the definitions of CUDA specific member functions for the MapOverlap1D skeleton.
+ */
+
+#ifdef SKEPU_CUDA
+
+#include <cuda.h>
+#include <skepu3/matrix.hpp>
+
+namespace skepu
+{
+	namespace backend
+	{
+
+        /*!
+		 *  Applies the MapOverlap skeleton to a range of elements specified by iterators. Result is saved to a separate output range.
+		 *  The function uses only \em one device which is decided by a parameter. Using \em CUDA as backend.
+		 */
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<size_t... OI, size_t... EI, size_t... AI, size_t... CI, typename... CallArgs>
+		void MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::mapOverlapSingleThread_CU(size_t deviceID, size_t startIdx, Parity p, pack_indices<OI...>, pack_indices<EI...>, pack_indices<AI...>, pack_indices<CI...>, CallArgs&&... args)
+		{
+			cudaSetDevice(deviceID);
+			auto &res = get<0>(std::forward<CallArgs>(args)...);
+			auto &arg = get<OutArity>(std::forward<CallArgs>(args)...);
+			
+			size_t numElem = arg.size() - startIdx;
+			size_t overlap = (size_t)this->m_overlap[0];
+			size_t n = numElem + std::min(startIdx, overlap);
+			size_t out_offset = std::min(startIdx, overlap);
+
+			// mirror mode: the output is as long as the input, only the elements that have the whole overlap are computed
+			if (this->m_edge == skepu::Edge::None && !this->m_mirror_mode && numElem <= overlap * 2)
+				return;
+			size_t out_numelements;
+			if (this->m_edge != skepu::Edge::None || this->m_mirror_mode)
+				out_numelements = numElem;
+			else
+				out_numelements = numElem - overlap * 2;
+			
+			// Constructs a wrap vector, which is used if cyclic edge policy is specified.
+			std::vector<T> wrap(2 * overlap);
+			
+			DeviceMemPointer_CU<T> *wrapMemP = NULL;
+			
+			if (this->m_edge == Edge::Cyclic)
+			{
+				// Just update here to get latest values back.
+				arg.updateHost();
+				
+				for (size_t i = 0; i < overlap; ++i)
+				{
+					wrap[i] = arg(meta::wrap((long)i - (long)overlap, arg.size()));
+					wrap[overlap+i] = arg(i % arg.size());
+				}
+				// Copy wrap vector to device only if is is cyclic policy as otherwise it is not used.
+				wrapMemP = new DeviceMemPointer_CU<T>(&wrap[0], wrap.size(), this->m_environment->m_devices_CU.at(deviceID), "Internal (overlap-wrap)");
+				wrapMemP->copyHostToDevice();
+			}
+			else // construct a very naive dummy
+				wrapMemP = new DeviceMemPointer_CU<T>(NULL, 1, this->m_environment->m_devices_CU.at(deviceID), "Internal (overlap-wrap)");
+			
+			size_t numThreads = vectorBlockSize(this->m_selected_spec->GPUThreads(), n, overlap, this->m_environment->m_devices_CU.at(deviceID)->getSharedMemPerBlock(), sizeof(T));
+			
+			// One tile of numThreads output elements for each block (the kernel loops if there are more tiles than blocks)
+			size_t numBlocks = std::max((size_t)1, std::min( (out_numelements/numThreads + (out_numelements%numThreads == 0 ? 0:1)), this->m_selected_spec->GPUBlocks()));
+			size_t sharedMemSize = sizeof(T) * (numThreads+2*overlap);
+			
+			// Copy elements to device and allocate output memory (in mirror mode and with the update modes some elements are not computed: the output keeps their values).
+			auto inMemP = arg.updateDevice_CU(arg.getAddress() + startIdx - out_offset, n, deviceID, AccessMode::Read);
+			auto outMemP = std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).getParent().updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress() + startIdx, out_numelements, deviceID, (this->m_mirror_mode || p != Parity::None) ? AccessMode::ReadWrite : AccessMode::Write)...);
+			
+			auto anyMemP = std::make_tuple(get<AI>(std::forward<CallArgs>(args)...).cudaProxy(deviceID, MapOverlapFunc::anyAccessMode[AI-InArity-OutArity])...);
+		
+			// PRNG support
+			// one number for each element of the output; mirror mode: the elements near the edges are not computed and their numbers are skipped
+			const size_t computed = this->m_mirror_mode ? out_numelements - 2 * overlap : out_numelements;
+			size_t prng_threads = computed;
+			auto random = this->template prepareRandom_CU<MapOverlapFunc::randomCount>(computed, prng_threads);
+			if (this->m_mirror_mode)
+				this->template skipRandom<MapOverlapFunc::randomCount>(out_numelements - computed);
+			auto randomMemP = random.updateDevice_CU(random.getAddress(), prng_threads, deviceID, AccessMode::ReadWrite);
+			
+			SKEPU_DEBUG_TEXT_LEVEL1("CUDA MapOverlap kernel: size = " << numElem << ", one device, numBlocks = " << numBlocks << ", numThreads = " << numThreads);
+			
+#ifdef USE_PINNED_MEMORY
+			this->m_cuda_kernel<<<numBlocks, numThreads, sharedMemSize, (this->m_environment->m_devices_CU.at(deviceID)->m_streams[0])>>>
+#else
+			this->m_cuda_kernel<<<numBlocks, numThreads, sharedMemSize>>>
+#endif
+			(
+				std::get<OI>(outMemP)->getDeviceDataPointer()...,
+				randomMemP->getDeviceDataPointer(),
+				inMemP->getDeviceDataPointer(),
+				std::get<AI-InArity-OutArity>(anyMemP).second...,
+				get<CI>(std::forward<CallArgs>(args)...)...,
+				wrapMemP->getDeviceDataPointer(),
+				n, out_offset, out_numelements,
+				this->m_edge,	this->m_pad, (size_t)this->m_overlap[0],
+				parity_cl(p, startIdx), (int)this->m_mirror_mode
+			);
+			
+			// Make sure the data is marked as changed by the device
+			SKEPU_EXPAND(std::get<OI>(outMemP)->changeDeviceData());
+			
+#ifdef TUNER_MODE
+			cudaDeviceSynchronize();
+#endif
+		
+			delete wrapMemP;
+		}
+		
+		
+		/*!
+		 *  Applies the MapOverlap skeleton to a range of elements specified by iterators. Result is saved to a separate output range.
+		 *  The function uses a variable number of devices, dividing the range of elemets equally among the participating devices each mapping
+		 *  its part. Using \em OpenCL as backend.
+		 */
+		template <typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<size_t... OI, size_t... EI, size_t... AI, size_t... CI, typename... CallArgs>
+		void MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::mapOverlapNumDevices_CU(size_t numDevices, size_t startIdx, Parity p, pack_indices<OI...>, pack_indices<EI...>, pack_indices<AI...>, pack_indices<CI...>, CallArgs&&... args)
+		{
+			SKEPU_DEBUG_TEXT_LEVEL1("MAPOVERLAP CUDA\n")
+			auto &res = get<0>(std::forward<CallArgs>(args)...);
+			auto &arg = get<OutArity>(std::forward<CallArgs>(args)...);
+			
+			if (this->m_mirror_mode)
+				SKEPU_ERROR("MapOverlap 1D with the edge mode None and an input of the size of the output (mirror mode) does not work on multiple CUDA devices; use one device");
+			
+			const size_t totalNumElements = arg.size() - startIdx;
+			const size_t overlap = (size_t)this->m_overlap[0];
+			size_t numElemPerSlice = totalNumElements / numDevices;
+			size_t rest = totalNumElements % numDevices;
+			
+			//Need to get new values from other devices so that the overlap between devices is up to date.
+			//Bad for performance since whole vector needs to be copied, fix so that only overlap is fetched and updated.
+		//	arg.updateHostAndInvalidateDevice();
+			
+			auto inputEndMinusOverlap = arg.end() - overlap;
+			std::vector<T> wrap(2 * overlap);
+			if (this->m_edge == Edge::Cyclic)
+			{
+				// Just update here to get latest values back.
+				arg.updateHost();
+				
+				for (size_t i = 0; i < overlap; ++i)
+				{
+					wrap[i] = inputEndMinusOverlap(i);
+					wrap[overlap+i] = arg(i);
+				}
+			}
+			
+			DeviceMemPointer_CU<T> *in_mem_p[SKEPU_MAX_GPU_DEVICES];
+			decltype(std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress(), 0, 0, AccessMode::None)...)) out_mem_p[SKEPU_MAX_GPU_DEVICES];
+			DeviceMemPointer_CU<T> *wrap_mem_p[SKEPU_MAX_GPU_DEVICES];
+			
+			size_t numBlocks[SKEPU_MAX_GPU_DEVICES];
+			size_t numThreads[SKEPU_MAX_GPU_DEVICES];
+			size_t n[SKEPU_MAX_GPU_DEVICES];
+			size_t out_offset[SKEPU_MAX_GPU_DEVICES];
+			
+			// First create CUDA memory if not created already.
+			for (size_t i = 0; i < numDevices; ++i)
+			{
+				const size_t numElem = numElemPerSlice + ((i == numDevices - 1) ? rest : 0);
+				
+				// Set kernel parameters depending on which device it is, first, last or a middle device.
+				if (i == 0)                 { out_offset[i] = std::min(overlap, startIdx);  n[i] = numElem + overlap * 2;}
+				else if (i == numDevices-1) { out_offset[i] = overlap; n[i] = numElem + overlap;}
+				else                        { out_offset[i] = overlap; n[i] = numElem + overlap * 2;}
+				
+				in_mem_p[i] = arg.updateDevice_CU(arg.getAddress() + startIdx + i * numElemPerSlice - out_offset[i], n[i], i, AccessMode::None);
+				out_mem_p[i] = std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress() + i * numElemPerSlice, numElem, i, AccessMode::None)...);
+				
+				// wrap vector, don't copy just allocates space onf CUDA device.
+				wrap_mem_p[i] = new DeviceMemPointer_CU<T>(&wrap[0], wrap.size(), this->m_environment->m_devices_CU.at(i), "Internal (overlap-wrap)");
+				
+				numThreads[i] = vectorBlockSize(this->m_selected_spec->GPUThreads(), n[i], overlap, this->m_environment->m_devices_CU.at(i)->getSharedMemPerBlock(), sizeof(T));
+				
+				numBlocks[i] = std::max<size_t>(1, std::min<size_t>(n[i] / numThreads[i] + (n[i] % numThreads[i] == 0 ? 0 : 1), this->m_selected_spec->GPUBlocks()));
+			}
+			
+			// parameters
+			size_t out_numelements;
+			
+			// Fill out argument struct with right information and start threads.
+			for (size_t i = 0; i < numDevices; ++i)
+			{
+				cudaSetDevice(i);
+				
+				size_t numElem;
+				if (i == numDevices-1)
+					numElem = numElemPerSlice+rest;
+				else
+					numElem = numElemPerSlice;
+				
+				if (this->m_edge == Edge::Cyclic)
+				{
+					// Copy actual wrap vector to device only if it is cyclic policy. Otherwise it is just an extra overhead.
+					wrap_mem_p[i]->copyHostToDevice(); // it take the main execution time
+				}
+				
+				// Copy elemets to device 
+				out_numelements = numElem;
+				in_mem_p[i] = arg.updateDevice_CU(arg.getAddress() + startIdx + i * numElemPerSlice - out_offset[i], n[i], i, AccessMode::Read);
+				out_mem_p[i] = std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress() + startIdx + i * numElemPerSlice, numElem, i, p != Parity::None ? AccessMode::ReadWrite : AccessMode::Write, true)...);
+				
+				auto anyMemP = std::make_tuple(get<AI>(std::forward<CallArgs>(args)...).cudaProxy(i, MapOverlapFunc::anyAccessMode[AI-InArity-OutArity])...);
+			
+				// PRNG support
+				size_t prng_threads = numElem; // one number for each element of the output
+				auto random = this->template prepareRandom_CU<MapOverlapFunc::randomCount>(numElem, prng_threads);
+				auto randomMemP = random.updateDevice_CU(random.getAddress(), prng_threads, i, AccessMode::ReadWrite);
+				
+				const size_t sharedMemSize = sizeof(T) * (numThreads[i] + 2 * overlap);
+				
+#ifdef USE_PINNED_MEMORY
+					this->m_cuda_kernel<<<numBlocks[i], numThreads[i], sharedMemSize, (this->m_environment->m_devices_CU.at(i)->m_streams[0])>>>
+#else
+					this->m_cuda_kernel<<<numBlocks[i], numThreads[i], sharedMemSize>>>
+#endif
+					(
+						std::get<OI>(out_mem_p[i])->getDeviceDataPointer()...,
+						randomMemP->getDeviceDataPointer(),
+						in_mem_p[i]->getDeviceDataPointer(),
+						std::get<AI-InArity-OutArity>(anyMemP).second...,
+						get<CI>(std::forward<CallArgs>(args)...)...,
+						wrap_mem_p[i]->getDeviceDataPointer(),
+						n[i], out_offset[i], out_numelements,
+						this->m_edge, this->m_pad, (size_t)this->m_overlap[0],
+						parity_cl(p, startIdx + i * numElemPerSlice), 0
+					);
+				
+				// Make sure the data is marked as changed by the device
+				SKEPU_EXPAND(std::get<OI>(out_mem_p[i])->changeDeviceData());
+			}
+			
+			// to properly de-allocate the memory
+			for (size_t i = 0; i < numDevices; ++i)
+				delete wrap_mem_p[i];
+			
+			cudaSetDevice(this->m_environment->m_best_cuda_device_id);
+		}
+		
+		
+		/*!
+		 *  Performs the MapOverlap on a range of elements. With a separate output range. The function decides whether to perform the MapOverlap on one device.
+		 */
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<size_t... OI, size_t... EI, size_t... AI, size_t... CI, typename... CallArgs>
+		void MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::vector_CUDA(size_t startIdx, Parity p, pack_indices<OI...> oi, pack_indices<EI...> ei, pack_indices<AI...> ai, pack_indices<CI...> ci, CallArgs&&... args)
+		{
+			auto &res = get<0>(std::forward<CallArgs>(args)...);
+			auto &arg = get<OutArity>(std::forward<CallArgs>(args)...);
+			SKEPU_DEBUG_TEXT_LEVEL1("CUDA MapOverlap 1D Vector: size = " << arg.size() << ", maxDevices = " << this->m_selected_spec->devices()
+				<< ", maxBlocks = " << this->m_selected_spec->GPUBlocks() << ", maxThreads = " << this->m_selected_spec->GPUThreads());
+			SKEPU_TRACE_CALL_SCOPE_CU(this->m_environment, this->m_selected_spec->devices(), "MapOverlap 1D", this, {arg.size() - startIdx},
+			{get<OI>(std::forward<CallArgs>(args)...).getParent().getObjectID()...},
+			{get<EI>(std::forward<CallArgs>(args)...).getParent().getObjectID()...},
+			{get<AI>(std::forward<CallArgs>(args)...).getObjectID()...},
+			tracing::scalar_labels(get<CI>(std::forward<CallArgs>(args)...)...),
+			this->template randomID<MapOverlapFunc::randomCount>());
+			
+			
+			const size_t numDevices = std::min(this->m_selected_spec->devices(), this->m_environment->m_devices_CU.size());
+			
+#ifndef SKEPU_DEBUG_FORCE_MULTI_GPU_IMPL
+			
+			if (numDevices <= 1)
+				return this->mapOverlapSingleThread_CU(0, startIdx, p, oi, ei, ai, ci, std::forward<CallArgs>(args)...);
+			else
+			
+#endif // SKEPU_DEBUG_FORCE_MULTI_GPU_IMPL
+				
+				return this->mapOverlapNumDevices_CU(numDevices, startIdx, p, oi, ei, ai, ci, std::forward<CallArgs>(args)...);
+		}
+		
+		
+		/*!
+		 * For Matrix overlap, we need to check whether overlap configuration is runnable considering total size of shared memory available on that system.
+		 * This method is a helper funtion doing that. It is called by another helper \p getThreadNumber_CU() method.
+		 *
+		 * \param numThreads Number of threads in a thread block.
+		 * \param deviceID The device ID.
+		 */
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<typename T>
+		bool MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::sharedMemAvailable_CU(size_t &numThreads, size_t deviceID)
+		{
+			const size_t overlap = (size_t)this->m_overlap[0];
+			const size_t maxShMem = this->m_environment->m_devices_CU.at(deviceID)->getSharedMemPerBlock() / sizeof(T) - SKEPU_SHMEM_SAFITY_BUFFER;
+			size_t orgThreads = numThreads;
+			numThreads = (numThreads + 2 * overlap < maxShMem) ? numThreads : maxShMem - 2 * overlap;
+			
+			if (orgThreads == numThreads) // return true when nothing changed because of overlap constraint
+				return true;
+			
+			if (numThreads < 8) // not original numThreads then atleast 8 threads should be there
+				SKEPU_ERROR("CUDA MapOverlap: Possibly overlap is too high for operation to be successful on this GPU.");
+			
+			return false;
+		}
+		
+		
+		/*!
+		 * Helper method used for calculating optimal thread count. For row- or column-wise overlap,
+		 * it determines a thread block size with perfect division of problem size.
+		 *
+		 * \param width The problem size.
+		 * \param numThreads Number of threads in a thread block.
+		 * \param deviceID The device ID.
+		 */
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<typename T>
+		size_t MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::getThreadNumber_CU(size_t width, size_t &numThreads, size_t deviceID)
+		{
+			// first check whether shared memory would be ok for this numThreads. Changes numThreads accordingly
+			if (!sharedMemAvailable_CU<T>(numThreads, deviceID) && numThreads < 1)
+				SKEPU_ERROR("CUDA MapOverlap: Too low overlap size to continue.");
+			
+			if (width % numThreads == 0)
+				return width / numThreads;
+			
+			// decreament numThreads and see which one is a perfect divisor
+			for (size_t i = numThreads - 1; i >= 1; i--)
+			{
+				if (width % i == 0)
+					return width / i;
+			}
+			
+			return 0;
+		}
+		
+		
+		/*!
+		 *  Performs the column-wise MapOverlap on a range of elements, using 1 GPU, on the \em CUDA with a separate output range.
+		 *  Used internally by other methods to apply column-wise mapoverlap operation.
+		 */
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<size_t... OI, size_t... EI, size_t... AI, size_t... CI, typename... CallArgs>
+		void MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::mapOverlapSingleThread_CU_Col(size_t deviceID, size_t _numcols, Parity p, pack_indices<OI...>, pack_indices<EI...>, pack_indices<AI...>, pack_indices<CI...>, CallArgs&&... args)
+		{
+			cudaSetDevice(deviceID);
+			auto &res = get<0>(std::forward<CallArgs>(args)...);
+			auto &arg = get<OutArity>(std::forward<CallArgs>(args)...);
+			
+			const size_t n = arg.size();
+			const size_t out_numelements = res.size();
+			const size_t overlap = (size_t)this->m_overlap[0];
+			const size_t colWidth = arg.total_rows();
+			const size_t numCols = arg.total_cols();
+			// Every column is cut into tiles of numThreads output elements, one block for each tile (the kernel loops if there are more tiles than blocks)
+			if (this->m_edge == Edge::None && !this->m_mirror_mode && colWidth <= 2 * overlap)
+				return;
+			const size_t outColWidth = (this->m_edge == Edge::None && !this->m_mirror_mode) ? colWidth - 2 * overlap : colWidth;
+			size_t numThreads = std::min<size_t>(this->m_selected_spec->GPUThreads(), outColWidth);
+			if (!sharedMemAvailable_CU<T>(numThreads, deviceID) && numThreads < 1)
+				SKEPU_ERROR("CUDA MapOverlap: Cannot execute overlap with current overlap width.");
+			const size_t blocksPerCol = (outColWidth + numThreads - 1) / numThreads;
+			
+			// Allocate wrap vector to device (the kernel does not use it)
+			std::vector<T> wrap(2 * overlap * numCols + 1);
+			DeviceMemPointer_CU<T> wrap_mem_p(&wrap[0], wrap.size(), this->m_environment->m_devices_CU.at(deviceID), "Internal (overlap-wrap)");
+			
+			size_t numBlocks = std::max<size_t>(1, std::min(blocksPerCol * numCols, this->m_selected_spec->GPUBlocks()));
+			size_t sharedMemSize = sizeof(T) * (numThreads + 2 * overlap);
+			
+			SKEPU_DEBUG_TEXT_LEVEL1("CUDA MapOverlap Single: numBlocks = " << numBlocks << ", numThreads = " << numThreads);
+			
+			// Copy elements to device and allocate output memory.
+			auto in_mem_p = arg.updateDevice_CU(arg.getAddress(), n, deviceID, AccessMode::Read, false);
+			auto out_mem_p = std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress(), out_numelements, deviceID, (this->m_mirror_mode || p != Parity::None) ? AccessMode::ReadWrite : AccessMode::Write, false)...); // some elements may not be computed: the output keeps their values
+			auto anyMemP = std::make_tuple(get<AI>(std::forward<CallArgs>(args)...).cudaProxy(deviceID, MapOverlapFunc::anyAccessMode[AI-InArity-OutArity])...);
+		
+			// PRNG support (one number for each element of the output; mirror mode: the elements near the edges are not computed and their numbers are skipped)
+			const size_t computed = this->m_mirror_mode ? numCols * (colWidth - 2 * overlap) : out_numelements;
+			size_t prng_threads = computed;
+			auto random = this->template prepareRandom_CU<MapOverlapFunc::randomCount>(computed, prng_threads);
+			if (this->m_mirror_mode)
+				this->template skipRandom<MapOverlapFunc::randomCount>(out_numelements - computed);
+			auto randomMemP = random.updateDevice_CU(random.getAddress(), prng_threads, deviceID, AccessMode::ReadWrite);
+			
+#ifdef USE_PINNED_MEMORY
+			this->m_cuda_colwise_kernel<<<numBlocks, numThreads, sharedMemSize, this->m_environment->m_devices_CU.at(deviceID)->m_streams[0]>>>
+#else
+			this->m_cuda_colwise_kernel<<<numBlocks, numThreads, sharedMemSize>>>
+#endif
+			(
+				std::get<OI>(out_mem_p)->getDeviceDataPointer()...,
+				randomMemP->getDeviceDataPointer(),
+				in_mem_p->getDeviceDataPointer(),
+				std::get<AI-InArity-OutArity>(anyMemP).second...,
+				get<CI>(std::forward<CallArgs>(args)...)...,
+				wrap_mem_p.getDeviceDataPointer(),
+				n, 0, out_numelements,
+				this->m_edge, this->m_pad, (size_t)this->m_overlap[0],
+				blocksPerCol, numCols, colWidth,
+				parity_cl(p), (int)this->m_mirror_mode
+			);
+			
+			// Make sure the data is marked as changed by the device
+			SKEPU_EXPAND(std::get<OI>(out_mem_p)->changeDeviceData());
+		}
+		
+		
+		/*!
+		 *  Performs the column-wise MapOverlap on a range of elements, using multiple GPUs, on the \em CUDA with a separate output range.
+		 *  Used internally by other methods to apply column-wise mapoverlap operation.
+		 */
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<size_t... OI, size_t... EI, size_t... AI, size_t... CI, typename... CallArgs>
+		void MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::mapOverlapMultiThread_CU_Col(size_t numDevices, size_t _numcols, Parity p, pack_indices<OI...>, pack_indices<EI...>, pack_indices<AI...>, pack_indices<CI...>, CallArgs&&... args)
+		{
+			auto &res = get<0>(std::forward<CallArgs>(args)...);
+			auto &arg = get<OutArity>(std::forward<CallArgs>(args)...);
+			const size_t totalElems = arg.size();
+			const size_t maxBlocks = this->m_selected_spec->GPUBlocks();
+			size_t maxThreads = this->m_selected_spec->GPUThreads();
+			const size_t overlap = (size_t)this->m_overlap[0];
+			const size_t colWidth = arg.total_rows();
+			const size_t numCols = arg.total_cols();
+			const size_t numRowsPerSlice = colWidth / numDevices;
+			const size_t numElemPerSlice = numRowsPerSlice * numCols;
+			const size_t restRows = colWidth % numDevices;
+			
+			auto inputEndTemp = arg.end();
+			auto inputBeginTemp = arg.begin();
+			auto inputEndMinusOverlap = arg.end() - overlap;
+			
+			std::vector<T> wrapStartDev(overlap*numCols);
+			std::vector<T> wrapEndDev(overlap*numCols);
+			
+			if (this->m_edge == Edge::Cyclic)
+			{
+				size_t stride = numCols;
+			
+				// Just update here to get latest values back.
+				arg.updateHost();
+				for (size_t col=0; col< numCols; col++)
+				{
+					inputEndTemp = inputBeginTemp+(numCols*(colWidth-1));
+					inputEndMinusOverlap = (inputEndTemp - (overlap-1)*stride);
+					
+					for (size_t i = 0; i < overlap; ++i)
+					{
+						wrapStartDev[i+(col*overlap)] = inputEndMinusOverlap(i*stride);
+						wrapEndDev[i+(col*overlap)] = inputBeginTemp(i*stride);
+					}
+					inputBeginTemp++;
+				}
+			}
+			
+			DeviceMemPointer_CU<T> *in_mem_p[SKEPU_MAX_GPU_DEVICES];
+			decltype(std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress(), 0, 0, AccessMode::None, false)...)) out_mem_p[SKEPU_MAX_GPU_DEVICES];
+			DeviceMemPointer_CU<T> *wrapStartDev_mem_p[SKEPU_MAX_GPU_DEVICES];
+			DeviceMemPointer_CU<T> *wrapEndDev_mem_p[SKEPU_MAX_GPU_DEVICES];
+			
+			size_t trdsize[SKEPU_MAX_GPU_DEVICES];
+			size_t blocksPerCol[SKEPU_MAX_GPU_DEVICES];
+			
+			// First create CUDA memory if not created already.
+			for (size_t i = 0; i < numDevices; ++i)
+			{
+				const size_t numRows = numRowsPerSlice + ((i == numDevices - 1) ? restRows : 0);
+				
+				trdsize[i] = numRows;
+				blocksPerCol[i] = 1;
+				
+				if (numRows > maxThreads)
+				{
+					size_t tmp = getThreadNumber_CU<T>(numRows, maxThreads, i);
+					if (tmp < 1 || tmp * numCols > maxBlocks)
+						SKEPU_ERROR("CUDA MapOverlap: Col width is larger than maximum thread size: " << colWidth << " " << maxThreads);
+					blocksPerCol[i] = tmp;
+					trdsize[i] = numRows / blocksPerCol[i];
+					
+					if (trdsize[i] < overlap)
+						SKEPU_ERROR("CUDA MapOverlap: Cannot execute overlap with current overlap width");
+				}
+				
+				size_t overlapElems = overlap * numCols;
+				
+				if (i == 0)                 in_mem_p[i] = arg.updateDevice_CU(arg.getAddress() + i * numElemPerSlice,                (numRows + overlap) * numCols,     i, AccessMode::None, false);
+				else if (i == numDevices-1) in_mem_p[i] = arg.updateDevice_CU(arg.getAddress() + i * numElemPerSlice - overlapElems, (numRows + overlap) * numCols,     i, AccessMode::None, false);
+				else                        in_mem_p[i] = arg.updateDevice_CU(arg.getAddress() + i * numElemPerSlice - overlapElems, (numRows + 2 * overlap) * numCols, i, AccessMode::None, false);
+				
+				out_mem_p[i] = std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress() + i * numElemPerSlice, numRows * numCols, i, AccessMode::None, false)...);
+				
+				// wrap vector, don't copy just allocates space on CUDA device.
+				wrapStartDev_mem_p[i] = new DeviceMemPointer_CU<T>(&wrapStartDev[0], wrapStartDev.size(), this->m_environment->m_devices_CU.at(i), "Internal (overlap-wrap)");
+				wrapEndDev_mem_p[i]   = new DeviceMemPointer_CU<T>(&wrapEndDev[0],   wrapEndDev.size(),   this->m_environment->m_devices_CU.at(i), "Internal (overlap-wrap)");
+			}
+			
+			// we will divide the computation row-wise... copy data and do operation
+			for (size_t i = 0; i < numDevices; i++)
+			{
+				const size_t numRows = numRowsPerSlice + ((i == numDevices - 1) ? restRows : 0);
+				const size_t numElems = numRows * numCols;
+				size_t n, in_offset, overlapElems = overlap * numCols;
+				
+				// Copy elemets to device and set other kernel parameters depending on which device it is, first, last or a middle device.
+				if (i == 0)
+				{
+					if (this->m_edge == Edge::Cyclic)
+						wrapStartDev_mem_p[i]->copyHostToDevice(); // copy wrap as it will be used partially, may optimize further by placing upper and lower overlap in separate buffers for muultiple devices?
+					
+					in_mem_p[i] = arg.updateDevice_CU(arg.getAddress() + i * numElemPerSlice, (numRows + overlap) * numCols, i, AccessMode::Read, false);
+					in_offset = 0;
+					n = numElems; //numElem+overlap;
+				}
+				else if (i == numDevices-1)
+				{
+					if (this->m_edge == Edge::Cyclic)
+						wrapEndDev_mem_p[i]->copyHostToDevice(); // copy wrap as it will be used partially, may optimize further by placing upper and lower overlap in separate buffers for muultiple devices?
+					
+					in_mem_p[i] = arg.updateDevice_CU(arg.getAddress() + i * numElemPerSlice - overlapElems, (numRows + overlap) * numCols, i, AccessMode::Read, false);
+					in_offset = overlapElems;
+					n = numElems; //+overlap;
+				}
+				else
+				{
+					in_mem_p[i] = arg.updateDevice_CU(arg.getAddress() + i * numElemPerSlice-overlapElems, (numRows + 2 * overlap) * numCols, i, AccessMode::Read, false);
+					in_offset = overlapElems;
+					n = numElems; //+2*overlap;
+				}
+				
+				out_mem_p[i] = std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress() + i * numElemPerSlice, numRows * numCols, i, AccessMode::Write, false, true)...);
+				
+			//	auto anyMemP = std::make_tuple(get<AI>(std::forward<CallArgs>(args)...).getParent().updateDevice_CU(get<AI>(std::forward<CallArgs>(args)...).getAddress(),
+			//		get<AI>(std::forward<CallArgs>(args)...).getParent().size(), i, MapOverlapFunc::anyAccessMode[AI-InArity-OutArity])...);
+					
+				auto anyMemP = std::make_tuple(get<AI>(std::forward<CallArgs>(args)...).cudaProxy(i, MapOverlapFunc::anyAccessMode[AI-InArity-OutArity])...);
+				
+				const size_t numThreads = trdsize[i]; //std::min(maxThreads, rowWidth);
+				const size_t numBlocks = std::max<size_t>(1, std::min(blocksPerCol[i] * numCols, maxBlocks));
+				const size_t sharedMemSize = sizeof(T) * (numThreads + 2 * overlap);
+		
+				// PRNG support
+				size_t prng_threads = std::min<size_t>(numElems, numBlocks * numThreads);
+				auto random = this->template prepareRandom_CU<MapOverlapFunc::randomCount>(numElems, prng_threads);
+				auto randomMemP = random.updateDevice_CU(random.getAddress(), prng_threads, i, AccessMode::ReadWrite);
+				
+				cudaSetDevice(i);
+				
+				int deviceType;
+				if (i == 0) deviceType = -1;
+				else if (i == numDevices-1) deviceType = 1;
+				else deviceType = 0;
+				
+#ifdef USE_PINNED_MEMORY
+				this->m_cuda_colwise_multi_kernel<<<numBlocks, numThreads, sharedMemSize, this->m_environment->m_devices_CU.at(i)->m_streams[0]>>>
+#else
+				this->m_cuda_colwise_multi_kernel<<<numBlocks, numThreads, sharedMemSize>>>
+#endif
+				(
+					std::get<OI>(out_mem_p[i])->getDeviceDataPointer()...,
+					randomMemP->getDeviceDataPointer(),
+					in_mem_p[i]->getDeviceDataPointer(),
+					std::get<AI-InArity-OutArity>(anyMemP).second...,
+					get<CI>(std::forward<CallArgs>(args)...)...,
+					wrapStartDev_mem_p[i]->getDeviceDataPointer(),
+					n, in_offset, n,
+					this->m_edge,
+					deviceType,
+					this->m_pad, (size_t)this->m_overlap[0],
+					blocksPerCol[i],
+					numCols, numRows
+				);
+				
+				// Make sure the data is marked as changed by the device
+				SKEPU_EXPAND(std::get<OI>(out_mem_p[i])->changeDeviceData());
+			}
+			
+			// to properly de-allocate the memory
+			for (size_t i = 0; i < numDevices; ++i)
+			{
+				delete wrapStartDev_mem_p[i];
+				delete wrapEndDev_mem_p[i];
+			}
+			
+			cudaSetDevice(this->m_environment->m_best_cuda_device_id);
+		}
+		
+		
+		/*!
+		 *  Performs the MapOverlap on a range of elements. With a separate output range. The function decides whether to perform the MapOverlap on one device.
+		 */
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<size_t... OI, size_t... EI, size_t... AI, size_t... CI, typename... CallArgs>
+		void MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::colwise_CUDA(size_t numcols, Parity p, pack_indices<OI...> oi, pack_indices<EI...> ei, pack_indices<AI...> ai, pack_indices<CI...> ci, CallArgs&&... args)
+		{
+			auto &res = get<0>(std::forward<CallArgs>(args)...);
+			auto &arg = get<OutArity>(std::forward<CallArgs>(args)...);
+			SKEPU_DEBUG_TEXT_LEVEL1("CUDA MapOverlap 1D Matrix Col-wise: size = " << arg.size() << ", maxDevices = " << this->m_selected_spec->devices()
+				<< ", maxBlocks = " << this->m_selected_spec->GPUBlocks() << ", maxThreads = " << this->m_selected_spec->GPUThreads());
+			SKEPU_TRACE_CALL_SCOPE_CU(this->m_environment, this->m_selected_spec->devices(), "MapOverlap ColWise", this, {arg.total_rows(), numcols},
+			{get<OI>(std::forward<CallArgs>(args)...).getParent().getObjectID()...},
+			{get<EI>(std::forward<CallArgs>(args)...).getParent().getObjectID()...},
+			{get<AI>(std::forward<CallArgs>(args)...).getObjectID()...},
+			tracing::scalar_labels(get<CI>(std::forward<CallArgs>(args)...)...),
+			this->template randomID<MapOverlapFunc::randomCount>());
+			
+			
+			const size_t numDevices = std::min(this->m_selected_spec->devices(), this->m_environment->m_devices_CU.size());
+			
+			if (numDevices > 1 && (this->m_mirror_mode || p != Parity::None))
+				SKEPU_ERROR("MapOverlap 1D column-wise with the mirror mode or the update modes does not work on multiple CUDA devices; use one device");
+			
+#ifndef SKEPU_DEBUG_FORCE_MULTI_GPU_IMPL
+			if (numDevices <= 1)
+				return this->mapOverlapSingleThread_CU_Col(0, numcols, p, oi, ei, ai, ci, std::forward<CallArgs>(args)...);
+			else
+#endif // SKEPU_DEBUG_FORCE_MULTI_GPU_IMPL
+				return this->mapOverlapMultiThread_CU_Col(numDevices, numcols, p, oi, ei, ai, ci, std::forward<CallArgs>(args)...);
+		}
+		
+		
+		/*!
+		*  Performs the row-wise MapOverlap on a range of elements, using 1 GPU, on the \em CUDA with a separate output range.
+		*  Performs MapOverlap on the first rows of the matrix, specified by the numrows argument.
+		*  Used internally by other methods to apply row-wise mapoverlap operation.
+		 */
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<size_t... OI, size_t... EI, size_t... AI, size_t... CI, typename... CallArgs>
+		void MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::mapOverlapSingleThread_CU_Row(size_t deviceID, size_t numrows, Parity p, pack_indices<OI...>, pack_indices<EI...>, pack_indices<AI...>, pack_indices<CI...>, CallArgs&&... args)
+		{
+			auto &res = get<0>(std::forward<CallArgs>(args)...);
+			auto &arg = get<OutArity>(std::forward<CallArgs>(args)...);
+			const size_t maxBlocks = this->m_selected_spec->GPUBlocks();
+			size_t maxThreads = 256; // this->m_selected_spec->GPUThreads();
+			const size_t overlap = (size_t)this->m_overlap[0];
+			const size_t rowWidth = arg.total_cols();
+			const size_t n = rowWidth*numrows;
+			const size_t out_numelements = res.total_rows() * res.total_cols();
+			
+			// Every row is cut into tiles of numThreads output elements, one block for each tile (the kernel loops if there are more tiles than blocks)
+			if (this->m_edge == Edge::None && !this->m_mirror_mode && rowWidth <= 2 * overlap)
+				return;
+			const size_t outRowWidth = (this->m_edge == Edge::None && !this->m_mirror_mode) ? rowWidth - 2 * overlap : rowWidth;
+			size_t numThreads = std::min(maxThreads, outRowWidth);
+			if (!sharedMemAvailable_CU<T>(numThreads, deviceID) && numThreads < 1)
+				SKEPU_ERROR("CUDA MapOverlap: Cannot execute overlap with current overlap width");
+			const size_t blocksPerRow = (outRowWidth + numThreads - 1) / numThreads;
+			
+			// Allocate wrap vector to device (the kernel does not use it)
+			std::vector<T> wrap(2 * overlap * numrows + 1);
+			DeviceMemPointer_CU<T> wrap_mem_p(&wrap[0], wrap.size(), this->m_environment->m_devices_CU[deviceID], "Internal (overlap-wrap)");
+			
+			const size_t numBlocks = std::max<size_t>(1, std::min(blocksPerRow * numrows, maxBlocks));
+			const size_t sharedMemSize = sizeof(T) * (numThreads + 2 * overlap);
+			
+			// Copy elements to device and allocate output memory.
+			auto in_mem_p = arg.updateDevice_CU(arg.getAddress(), n, deviceID, AccessMode::Read, false);
+			auto out_mem_p = std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress(), out_numelements, deviceID, (this->m_mirror_mode || p != Parity::None) ? AccessMode::ReadWrite : AccessMode::Write, false)...); // some elements may not be computed: the output keeps their values
+			auto anyMemP = std::make_tuple(get<AI>(std::forward<CallArgs>(args)...).cudaProxy(deviceID, MapOverlapFunc::anyAccessMode[AI-InArity-OutArity])...);
+		
+			// PRNG support (one number for each element of the output; mirror mode: the elements near the edges are not computed and their numbers are skipped)
+			const size_t computed = this->m_mirror_mode ? numrows * (rowWidth - 2 * overlap) : out_numelements;
+			size_t prng_threads = computed;
+			auto random = this->template prepareRandom_CU<MapOverlapFunc::randomCount>(computed, prng_threads);
+			if (this->m_mirror_mode)
+				this->template skipRandom<MapOverlapFunc::randomCount>(out_numelements - computed);
+			auto randomMemP = random.updateDevice_CU(random.getAddress(), prng_threads, deviceID, AccessMode::ReadWrite);
+			
+#ifdef USE_PINNED_MEMORY
+			this->m_cuda_rowwise_kernel<<<numBlocks, numThreads, sharedMemSize, this->m_environment->m_devices_CU.at(deviceID)->m_streams[0]>>>
+#else
+			this->m_cuda_rowwise_kernel<<<numBlocks, numThreads, sharedMemSize>>>
+#endif
+			(
+				std::get<OI>(out_mem_p)->getDeviceDataPointer()...,
+				randomMemP->getDeviceDataPointer(),
+				in_mem_p->getDeviceDataPointer(),
+				std::get<AI-InArity-OutArity>(anyMemP).second...,
+				get<CI>(std::forward<CallArgs>(args)...)...,
+				wrap_mem_p.getDeviceDataPointer(),
+				n, 0, out_numelements,
+				this->m_edge, this->m_pad, (size_t)this->m_overlap[0],
+				blocksPerRow, rowWidth,
+				parity_cl(p), (int)this->m_mirror_mode
+			);
+			
+			// Make sure the data is marked as changed by the device
+			SKEPU_EXPAND(std::get<OI>(out_mem_p)->changeDeviceData());
+		}
+		
+		
+		/*!
+		*  Performs the row-wise MapOverlap on a range of elements, using multiple GPUs, on the \em CUDA with a separate output range.
+		*  Performs MapOverlap on the first rows of the matrix, specified by the numrows argument.
+		*  Used internally by other methods to apply row-wise mapoverlap operation.
+		 */
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<size_t... OI, size_t... EI, size_t... AI, size_t... CI, typename... CallArgs>
+		void MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::mapOverlapMultiThread_CU_Row(size_t numDevices, size_t numrows, Parity p, pack_indices<OI...>, pack_indices<EI...>, pack_indices<AI...>, pack_indices<CI...>, CallArgs&&... args)
+		{
+			auto &res = get<0>(std::forward<CallArgs>(args)...);
+			auto &arg = get<OutArity>(std::forward<CallArgs>(args)...);
+			const size_t maxBlocks = this->m_selected_spec->GPUBlocks();
+			size_t maxThreads = this->m_selected_spec->GPUThreads();
+			const size_t overlap = (size_t)this->m_overlap[0];
+			const size_t rowWidth = arg.total_cols();
+			const size_t totalElems = rowWidth*numrows;
+			size_t trdsize= rowWidth;
+			size_t blocksPerRow = 1;
+			
+			if (rowWidth > maxThreads)
+			{
+				size_t tmp = getThreadNumber_CU<T>(rowWidth, maxThreads, 0);
+				if (tmp < 1 || tmp * numrows > maxBlocks)
+					SKEPU_ERROR("CUDA MapOverlap: Row width is larger than maximum thread size: " << rowWidth << " " << maxThreads);
+				blocksPerRow = tmp;
+				trdsize = rowWidth / blocksPerRow;
+				
+				if (trdsize < overlap)
+					SKEPU_ERROR("CUDA MapOverlap: Cannot execute overlap with current overlap width");
+			}
+			
+			const size_t numRowsPerSlice = numrows / numDevices;
+			const size_t numElemPerSlice = numRowsPerSlice * rowWidth;
+			const size_t restRows = numrows % numDevices;
+			
+			//Need to get new values from other devices so that the overlap between devices is up to date.
+			//Bad for performance since whole vector needs to be copied, fix so that only overlap is fetched and updated.
+		//	arg.updateHostAndInvalidateDevice();
+			
+			std::vector<T> wrap(2 * overlap * numrows);
+			
+			if (this->m_edge == Edge::Cyclic)
+			{
+				// Just update here to get latest values back.
+				arg.updateHost();
+				auto inputBeginTemp = arg.begin();
+			
+				for (size_t row=0; row< numrows; row++)
+				{
+					for (size_t i = 0; i < overlap; ++i)
+					{
+						wrap[i+(row * 2 * overlap)] = inputBeginTemp(meta::wrap((long)i - (long)overlap, rowWidth));
+						wrap[(overlap+i)+(row * 2 * overlap)] = inputBeginTemp(i % rowWidth);
+					}
+					inputBeginTemp += rowWidth;
+				}
+			}
+			
+			size_t numThreads = trdsize; //std::min(maxThreads, rowWidth);
+			
+			DeviceMemPointer_CU<T> *in_mem_p[SKEPU_MAX_GPU_DEVICES];
+			decltype(std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress(), 0, 0, AccessMode::None, false)...)) out_mem_p[SKEPU_MAX_GPU_DEVICES];
+			DeviceMemPointer_CU<T> *wrap_mem_p[SKEPU_MAX_GPU_DEVICES];
+			
+			// First create CUDA memory if not created already.
+			for (size_t i = 0; i < numDevices; ++i)
+			{
+				const size_t numRows = numRowsPerSlice + ((i == numDevices - 1) ? restRows : 0);
+				
+				// Copy wrap vector to device.
+				wrap_mem_p[i] = new DeviceMemPointer_CU<T>(&wrap[i * numRowsPerSlice * overlap * 2], numRowsPerSlice * overlap * 2, this->m_environment->m_devices_CU.at(i), "Internal (overlap-wrap)");
+				
+				// Copy elements to device and allocate output memory.
+				in_mem_p[i]  = arg.updateDevice_CU(arg.getAddress() + i * numElemPerSlice, numRows * rowWidth, i, AccessMode::None, false);
+				out_mem_p[i] = std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress() + i * numElemPerSlice, numRows * rowWidth, i, AccessMode::None, false)...);
+			}
+			
+			// we will divide the computation row-wise... copy data and do operation
+			for (size_t i = 0; i < numDevices; ++i)
+			{
+				const size_t numRows = numRowsPerSlice + ((i == numDevices - 1) ? restRows : 0);
+				const size_t numElems = numRows * rowWidth;
+				
+				// Copy wrap vector only if it is a CYCLIC overlap policy.
+				if (this->m_edge == Edge::Cyclic)
+					wrap_mem_p[i]->copyHostToDevice();
+				
+				const size_t numBlocks = std::max<size_t>(1, std::min(blocksPerRow * numRows, maxBlocks));
+				const size_t sharedMemSize = sizeof(T) * (numThreads + 2 * overlap);
+				
+				// Copy elements to device and allocate output memory.
+				in_mem_p[i]  = arg.updateDevice_CU(arg.getAddress() + i * numElemPerSlice, numRows * rowWidth, i, AccessMode::Read, false);
+				out_mem_p[i] = std::make_tuple(get<OI>(std::forward<CallArgs>(args)...).updateDevice_CU(get<OI>(std::forward<CallArgs>(args)...).getAddress() + i * numElemPerSlice, numRows * rowWidth, i, AccessMode::Write, false)...);
+				
+				auto anyMemP = std::make_tuple(get<AI>(std::forward<CallArgs>(args)...).cudaProxy(i, MapOverlapFunc::anyAccessMode[AI-InArity-OutArity])...);
+			
+				// PRNG support
+				size_t prng_threads = numElems; // one number for each element of the output
+				auto random = this->template prepareRandom_CU<MapOverlapFunc::randomCount>(numElems, prng_threads);
+				auto randomMemP = random.updateDevice_CU(random.getAddress(), prng_threads, i, AccessMode::ReadWrite);
+				
+				cudaSetDevice(i);
+				
+#ifdef USE_PINNED_MEMORY
+				this->m_cuda_rowwise_kernel<<<numBlocks, numThreads, sharedMemSize, this->m_environment->m_devices_CU.at(i)->m_streams[0]>>>
+#else
+				this->m_cuda_rowwise_kernel<<<numBlocks, numThreads, sharedMemSize>>>
+#endif
+				(
+					std::get<OI>(out_mem_p[i])->getDeviceDataPointer()...,
+					randomMemP->getDeviceDataPointer(),
+					in_mem_p[i]->getDeviceDataPointer(),
+					std::get<AI-InArity-OutArity>(anyMemP).second...,
+					get<CI>(std::forward<CallArgs>(args)...)...,
+					wrap_mem_p[i]->getDeviceDataPointer(),
+					numElems, 0, numElems,
+					this->m_edge,
+					this->m_pad, (size_t)this->m_overlap[0],
+					blocksPerRow, rowWidth,
+					parity_cl(p), 0
+				);
+				
+				// Make sure the data is marked as changed by the device
+				SKEPU_EXPAND(std::get<OI>(out_mem_p[i])->changeDeviceData());
+			}
+			
+			// to properly de-allocate the memory
+			for (size_t i = 0; i < numDevices; ++i)
+				delete wrap_mem_p[i];
+			
+			cudaSetDevice(this->m_environment->m_best_cuda_device_id);
+		}
+		
+		
+		template<typename MapOverlapFunc, typename CUDAKernel, typename C2, typename C3, typename C4, typename CLKernel>
+		template<size_t... OI, size_t... EI, size_t... AI, size_t... CI, typename... CallArgs>
+		void MapOverlap1D<MapOverlapFunc, CUDAKernel, C2, C3, C4, CLKernel>
+		::rowwise_CUDA(size_t numrows, Parity p, pack_indices<OI...> oi, pack_indices<EI...> ei, pack_indices<AI...> ai, pack_indices<CI...> ci, CallArgs&&... args)
+		{
+			auto &res = get<0>(std::forward<CallArgs>(args)...);
+			auto &arg = get<OutArity>(std::forward<CallArgs>(args)...);
+			SKEPU_DEBUG_TEXT_LEVEL1("CUDA MapOverlap 1D Matrix Row-wise: size = " << arg.size() << ", maxDevices = " << this->m_selected_spec->devices()
+				<< ", maxBlocks = " << this->m_selected_spec->GPUBlocks() << ", maxThreads = " << this->m_selected_spec->GPUThreads());
+			SKEPU_TRACE_CALL_SCOPE_CU(this->m_environment, this->m_selected_spec->devices(), "MapOverlap RowWise", this, {numrows, arg.total_cols()},
+			{get<OI>(std::forward<CallArgs>(args)...).getParent().getObjectID()...},
+			{get<EI>(std::forward<CallArgs>(args)...).getParent().getObjectID()...},
+			{get<AI>(std::forward<CallArgs>(args)...).getObjectID()...},
+			tracing::scalar_labels(get<CI>(std::forward<CallArgs>(args)...)...),
+			this->template randomID<MapOverlapFunc::randomCount>());
+			
+			
+			const size_t numDevices = std::min(this->m_selected_spec->devices(), this->m_environment->m_devices_CU.size());
+			
+			if (numDevices > 1 && this->m_mirror_mode)
+				SKEPU_ERROR("MapOverlap 1D row-wise with the mirror mode does not work on multiple CUDA devices; use one device");
+			
+#ifndef SKEPU_DEBUG_FORCE_MULTI_GPU_IMPL
+			if (numDevices <= 1)
+				return this->mapOverlapSingleThread_CU_Row(0, numrows, p, oi, ei, ai, ci, std::forward<CallArgs>(args)...);
+			else
+#endif // SKEPU_DEBUG_FORCE_MULTI_GPU_IMPL
+				return this->mapOverlapMultiThread_CU_Row(numDevices, numrows, p, oi, ei, ai, ci, std::forward<CallArgs>(args)...);
+		}
+
+    } // backend
+
+} // skepu
+
+#endif // SKEPU_CUDA

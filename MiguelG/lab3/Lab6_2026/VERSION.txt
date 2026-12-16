@@ -1,0 +1,2 @@
+SkePU 4184512-dirty, packaged 2026-12-08 on asgard1-407.ad.liu.se (Linux x86_64)
+overlay: dd8072d-dirty
