@@ -390,7 +390,7 @@ void computeImages(int kernelsizex, int kernelsizey)
 		dev_bitmap, 
 		imagesizex, 
 		imagesizey, 
-		kernelsizex, ESTION: If you want to make a weighted kernel customizable by weights from the host, how would you deliver the weights to the GPU?
+		kernelsizex,
 		kernelsizey
 	); // Shared memory version
 #else
@@ -464,7 +464,7 @@ int main( int argc, char** argv)
 
 	ResetMilli();
 
-	computeImages(5,5);
+	computeImages(9,9);
 
 // You can save the result to a file like this:
 //	writeppm("out.ppm", imagesizey, imagesizex, pixels);
